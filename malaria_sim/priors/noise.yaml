@@ -1,0 +1,4 @@
+# Observation noise. See modules/noise.py.
+dispersion: 5.0                   # negative binomial size; smaller is noisier
+outlier_rate: 0.002
+outlier_factor: 10.0

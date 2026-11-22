@@ -1,0 +1,95 @@
+"""Climate: temperature and rainfall to the entomological parameters of the transmission model.
+
+Climate acts on transmission only through these parameters; ``dynamics`` takes them as given.
+
+Temperature sets the mosquito and parasite traits through thermal performance curves, the approach of
+Mordecai et al. (2013, Ecology Letters 16:22-30): a Briere curve ``c T (T - Tmin) sqrt(Tmax - T)`` for rates
+that rise and then drop sharply, and a quadratic ``c (T - Tmin) (Tmax - T)`` for symmetric ones, both zero
+outside (Tmin, Tmax):
+
+- ``biting_rate`` (bites per mosquito per day), Briere;
+- ``egg_rate`` (eggs per female per day), quadratic;
+- ``larval_survival`` (probability an egg becomes an adult), quadratic;
+- ``larval_development_rate`` (1 / days from egg to adult), Briere;
+- ``parasite_development_rate`` (1 / extrinsic incubation days), Briere;
+- ``vector_competence`` (probability a bite on an infectious person infects the mosquito), quadratic;
+- ``mosquito_mortality`` (per day), from daily adult survival ``q2 T^2 + q1 T + q0`` (Martens 1997).
+
+The default curve parameters in ``priors/climate.yaml`` are approximate and must be checked against the
+published fits (Mordecai et al. 2013, Table 1 and Appendix S1) before the simulator is used for research.
+
+Rainfall fills a pool of standing water that drains with time constant ``water_memory_days``; the larval
+habitat is a permanent part plus a part that saturates with the pool. ``habitat`` is relative (0-1);
+``dynamics`` scales it by each facility's carrying capacity.
+"""
+
+import jax
+import jax.numpy as jnp
+
+from ..context import Context
+from ..priors import Params
+
+NAME = "climate"
+INPUTS: tuple[str, ...] = ()
+OUTPUTS = (
+    "biting_rate",
+    "egg_rate",
+    "larval_survival",
+    "larval_development_rate",
+    "parasite_development_rate",
+    "vector_competence",
+    "mosquito_mortality",
+    "habitat",
+)
+
+
+def briere(t, c, t_min, t_max):
+    inside = (t > t_min) & (t < t_max)
+    return jnp.where(inside, c * t * (t - t_min) * jnp.sqrt(jnp.clip(t_max - t, 0, None)), 0.0)
+
+
+def quadratic(t, c, t_min, t_max):
+    inside = (t > t_min) & (t < t_max)
+    return jnp.where(inside, c * (t - t_min) * (t_max - t), 0.0)
+
+
+def water_pool(rain_per_day, days, memory_days, initial):
+    """Exponential filter of daily rainfall over periods: the water stored, in mm, at the end of each period."""
+
+    def step(water, x):
+        rain, d = x
+        keep = jnp.exp(-d / memory_days)
+        water = water * keep + rain * memory_days * (1 - keep)
+        return water, water
+
+    last, pool = jax.lax.scan(step, initial, (rain_per_day.T, jnp.broadcast_to(days[:, None], rain_per_day.T.shape)))
+    return pool.T, last
+
+
+def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict, dict]:
+    t = jnp.asarray(ctx.data["mean_temperature"])
+
+    def curve(kind, trait):
+        return kind(t, p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax"))
+
+    survival = jnp.clip(p("adult_survival_q2") * t**2 + p("adult_survival_q1") * t + p("adult_survival_q0"), 0.01, 0.99)
+
+    days = jnp.asarray(ctx.days)
+    rain_per_day = jnp.asarray(ctx.data["rainfall"]) / days[None, :]
+    memory = p("water_memory_days")
+    initial = state["water"] if state else rain_per_day[:, : ctx.first_year].mean(axis=1) * memory
+    pool, last = water_pool(rain_per_day, days, memory, initial)
+    permanent = p("permanent_habitat")
+    habitat = permanent + (1 - permanent) * pool / (pool + p("habitat_half_saturation_mm"))
+
+    outputs = {
+        "biting_rate": curve(briere, "biting"),
+        "egg_rate": curve(quadratic, "egg"),
+        "larval_survival": jnp.clip(curve(quadratic, "larval_survival"), 0, 1),
+        "larval_development_rate": curve(briere, "larval_development"),
+        "parasite_development_rate": curve(briere, "parasite_development"),
+        "vector_competence": jnp.clip(curve(quadratic, "vector_competence"), 0, 1),
+        "mosquito_mortality": -jnp.log(survival),
+        "habitat": habitat,
+    }
+    return outputs, {"water": last}

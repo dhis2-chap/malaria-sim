@@ -1,0 +1,28 @@
+# Climate: temperature and rainfall to the entomological parameters. See modules/climate.py.
+# Thermal performance curves (Mordecai et al. 2013 forms). APPROXIMATE defaults: check against the
+# published fits before research use.
+biting_c: 2.03e-4                 # Briere; bites per mosquito per day
+biting_tmin: 11.7
+biting_tmax: 42.3
+egg_c: 0.06                       # quadratic; eggs per female per day
+egg_tmin: 15.8
+egg_tmax: 36.5
+larval_survival_c: 0.00924        # quadratic; probability an egg becomes an adult
+larval_survival_tmin: 14.7
+larval_survival_tmax: 34.0
+larval_development_c: 1.11e-4     # Briere; 1 / days from egg to adult
+larval_development_tmin: 14.7
+larval_development_tmax: 34.0
+parasite_development_c: 1.11e-4   # Briere; 1 / extrinsic incubation days
+parasite_development_tmin: 14.7
+parasite_development_tmax: 34.4
+vector_competence_c: 0.0035       # quadratic; probability a bite on an infectious person infects the mosquito
+vector_competence_tmin: 12.2
+vector_competence_tmax: 37.2
+adult_survival_q2: -0.000828      # daily adult survival q2 T^2 + q1 T + q0 (Martens 1997)
+adult_survival_q1: 0.0367
+adult_survival_q0: 0.522
+# Rainfall to larval habitat.
+water_memory_days: 30.0           # time constant of the standing-water pool
+habitat_half_saturation_mm: 150.0 # stored water at which rain-fed habitat is half its maximum
+permanent_habitat: 0.05           # share of habitat that does not depend on rain

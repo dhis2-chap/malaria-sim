@@ -1,0 +1,38 @@
+# Broad priors for generating a varied corpus of worlds:
+#   python -m malaria_sim worlds <covariates.csv> <polygons.geojson> <out_dir> --priors examples/broad_priors.yaml
+# Only the parameters listed here change; the rest keep the defaults in malaria_sim/priors/.
+climate:
+  biting_c: {dist: lognormal, median: 2.03e-4, sigma: 0.15}
+  parasite_development_c: {dist: lognormal, median: 1.11e-4, sigma: 0.15}
+  water_memory_days: {dist: lognormal, median: 30.0, sigma: 0.5}
+  habitat_half_saturation_mm: {dist: lognormal, median: 150.0, sigma: 0.6}
+  permanent_habitat: {dist: beta, mean: 0.08, concentration: 10}
+dynamics:
+  larval_capacity:
+    value: {dist: lognormal, median: 0.15, sigma: 0.8}
+    facility:
+      sd: {dist: halfnormal, scale: 1.0}
+      scale: log
+      spatial_fraction: {dist: uniform, low: 0.2, high: 0.9}
+      range_km: {dist: lognormal, median: 75.0, sigma: 0.7}
+  treatment_seeking:
+    value: {dist: beta, mean: 0.6, concentration: 8}
+    facility: {sd: {dist: halfnormal, scale: 0.8}, scale: logit, spatial_fraction: 0.3, range_km: 50.0}
+  immunity_years: {dist: lognormal, median: 2.0, sigma: 0.4}
+  imported_per_1000_per_year:
+    value: {dist: lognormal, median: 2.0, sigma: 1.0}
+    facility: {sd: 1.0, scale: log}
+  habitat_noise_sd: {dist: halfnormal, scale: 0.4}
+interventions:
+  itn_first_year: {dist: choice, values: [0, 2016, 2017, 2018]}
+  itn_coverage:
+    value: {dist: beta, mean: 0.6, concentration: 6}
+    facility: {sd: 0.5, scale: logit, spatial_fraction: 0.5, range_km: 100.0}
+reporting:
+  completeness:
+    value: {dist: beta, mean: 0.85, concentration: 8}
+    facility: {sd: {dist: halfnormal, scale: 1.0}, scale: logit}
+  stockout_rate: {dist: lognormal, median: 0.01, sigma: 0.8}
+  reporting_trend: {dist: normal, loc: 0.02, scale: 0.03}
+noise:
+  dispersion: {dist: lognormal, median: 5.0, sigma: 0.7}

@@ -1,0 +1,13 @@
+# Interventions: vector control and chemoprevention. See modules/interventions.py.
+itn_first_year: 0                 # year of the first net campaign; 0 means no nets
+itn_interval_years: 3.0
+itn_coverage:                     # share of people covered right after a campaign
+  value: 0.6
+  facility: {sd: 0.5, scale: logit, spatial_fraction: 0.5, range_km: 100.0}
+itn_half_life_years: 2.0
+itn_biting_reduction: 0.5         # fewer bites for covered people
+itn_mortality_increase: 0.5       # rise in mosquito mortality at full effective coverage
+smc_start_year: 0                 # first year of seasonal chemoprevention; 0 means none
+smc_first_month: 7
+smc_last_month: 10                # may be before the first month to wrap the new year
+smc_effect: 0.3                   # share of infections prevented while SMC lasts

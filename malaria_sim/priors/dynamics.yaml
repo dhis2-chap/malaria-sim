@@ -1,0 +1,25 @@
+# Dynamics: P. falciparum transmission between people and mosquitoes. See modules/dynamics.py.
+larval_capacity:                  # larval carrying capacity per person at full habitat: sets transmission intensity
+  value: 0.15                     # about 20 infectious bites per person a year under the default climate; below
+  facility: {sd: 0.8, scale: log, spatial_fraction: 0.6, range_km: 75.0}  # about 0.05 transmission dies out
+mosquito_to_human: 0.3            # probability an infectious bite infects a person
+liver_stage_days: 12.0
+clinical_probability_naive: 0.8   # chance an infection of a non-immune person is clinical
+clinical_probability_immune: 0.15 # chance for a person with clinical immunity
+treatment_seeking:                # chance a clinical case is treated at the facility
+  value: 0.6
+  facility: {sd: 0.6, scale: logit, spatial_fraction: 0.3, range_km: 50.0}
+untreated_clinical_days: 15.0     # until an untreated clinical case becomes asymptomatic
+treated_days: 5.0
+asymptomatic_days: 150.0
+immunity_years: 2.0               # mean duration of clinical immunity without reinfection
+infectiousness_clinical: 0.4      # chance a mosquito biting this person gets infected, before vector competence scaling
+infectiousness_treated: 0.05
+infectiousness_asymptomatic: 0.15
+imported_per_1000_per_year:       # infections acquired elsewhere
+  value: 2.0
+  facility: {sd: 1.0, scale: log}
+life_expectancy_years: 60.0
+habitat_noise_sd: 0.3             # sd of the log noise on larval habitat
+habitat_noise_ar: 0.7             # month-to-month autocorrelation of that noise
+burn_in_years: 8                  # years of the first year's climate run before the first period
