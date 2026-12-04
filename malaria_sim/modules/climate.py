@@ -19,8 +19,10 @@ The default curve parameters in ``priors/climate.yaml`` are approximate and must
 published fits (Mordecai et al. 2013, Table 1 and Appendix S1) before the simulator is used for research.
 
 Rainfall fills a pool of standing water that drains with time constant ``water_memory_days``; the larval
-habitat is a permanent part plus a part that saturates with the pool. ``habitat`` is relative (0-1);
-``dynamics`` scales it by each facility's carrying capacity.
+habitat is a permanent part plus a part that saturates with the pool. Heavy rain also flushes larvae out of
+their habitat (Paaijmans et al. 2007; Kakamega and Uganda studies): in a period whose rain exceeds
+``flushing_threshold_mm`` a month, the habitat is divided by ``1 + flushing * (rain / threshold - 1)``.
+``habitat`` is relative (0-1); ``dynamics`` scales it by each facility's carrying capacity.
 """
 
 import jax
@@ -81,6 +83,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     pool, last = water_pool(rain_per_day, days, memory, initial)
     permanent = p("permanent_habitat")
     habitat = permanent + (1 - permanent) * pool / (pool + p("habitat_half_saturation_mm"))
+    excess = jnp.maximum(rain_per_day * 30.4 / p("flushing_threshold_mm") - 1, 0)
+    habitat = habitat / (1 + p("flushing") * excess)
 
     outputs = {
         "biting_rate": curve(briere, "biting"),

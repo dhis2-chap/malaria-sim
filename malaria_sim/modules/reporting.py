@@ -4,9 +4,23 @@
   facilities), growing by ``reporting_trend`` on the log scale a year (for example wider testing).
 - Test-kit stockouts start with ``stockout_rate`` per month, last 1-3 months, and cut recorded cases to
   ``stockout_factor``.
+- Recording also drifts: autocorrelated noise on the log of the recorded share (``recording_noise_sd``,
+  month-to-month autocorrelation ``recording_noise_ar``, a share ``recording_noise_shared`` of it common to all
+  facilities), and level shifts that persist (``level_shift_rate`` per facility month, log size sd
+  ``level_shift_sd``), as when what is counted changes or a district gains facilities.
+- Service disruptions hit all facilities at once (``disruption_rate`` per month, lasting 1 to
+  ``disruption_max_months`` months), cutting attendance to ``disruption_factor``, as COVID-19 did in 2020.
 - Each facility reports a share ``completeness`` of periods at random (varies between facilities), has reporting
   outages of 1 to ``outage_max_months`` months starting with ``outage_rate`` per month, and a share
   ``late_start_fraction`` of facilities start reporting up to ``late_start_max_months`` after the start.
+- Facilities close, or leave the reporting system, for good with ``closure_rate`` per month.
+- Reporting also fails for many facilities of a parent at once (a holiday week, a system outage in the
+  district): in a parent-period that starts with ``shared_gap_rate`` per month, each of its facilities misses
+  the period with probability ``shared_gap_share``.
+
+``steady_reported`` is the expected count with complete and steady reporting: the treated cases times the
+facility's confirmation rate and its trend, with no stockouts, drift, level shifts, disruptions, missed periods,
+outages, late starts or closures. It is the curve under the reporting artefacts.
 """
 
 import jax
@@ -19,7 +33,7 @@ from ..priors import WORLD, Params
 
 NAME = "reporting"
 INPUTS = ("incidence",)
-OUTPUTS = ("expected_reported", "is_reported")
+OUTPUTS = ("expected_reported", "is_reported", "steady_reported")
 
 
 def _episodes(starts, lengths, remaining):
@@ -60,5 +74,44 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     is_reported = is_open & ~in_outage & ~missed.astype(bool)
 
     recorded = p("confirmation_rate") * jnp.exp(p("reporting_trend") * elapsed_years)[None, :]
+    steady = inputs["incidence"] * recorded  # what a facility would report with none of the problems below
+
+    # Drift in recording: AR(1) noise on the log scale, partly common to all facilities.
+    ar = p("recording_noise_ar") ** (1 / per_month)
+    shared = p("recording_noise_shared")
+    own = numpyro.sample("recording_noise_own", dist.Normal(0, 1).expand([m, n]))
+    common = numpyro.sample("recording_noise_common", dist.Normal(0, 1).expand([m]))
+    innovations = jnp.sqrt(shared) * common[:, None] + jnp.sqrt(1 - shared) * own
+    previous = state.get("recording_noise", jnp.zeros(n))
+    noise_sd = p("recording_noise_sd")  # sampled here, not inside the scan
+
+    def ar_step(prev, z):
+        value = ar * prev + noise_sd * jnp.sqrt(1 - ar**2) * z
+        return value, value
+
+    last_noise, drift = jax.lax.scan(ar_step, previous, innovations)
+    # Level shifts: steps on the log scale that persist.
+    shift_starts = numpyro.sample("level_shift_starts", dist.Bernoulli(p("level_shift_rate") / per_month).expand([n, m]))
+    shift_sizes = numpyro.sample("level_shift_sizes", dist.Normal(0, 1).expand([n, m]))
+    shifts = state.get("level_shift", jnp.zeros(n))[:, None] + jnp.cumsum(
+        shift_starts * shift_sizes * p("level_shift_sd"), axis=1)
+    # Service disruptions, common to all facilities.
+    disruption_starts = numpyro.sample("disruption_starts", dist.Bernoulli(p("disruption_rate") / per_month).expand([1, m]))
+    disruption_months = numpyro.sample("disruption_months", dist.DiscreteUniform(1, int(p("disruption_max_months"))).expand([1, m]))
+    disrupted, disruption_left = _episodes(disruption_starts.astype(bool),
+                                           jnp.round(disruption_months * per_month).astype(int),
+                                           state.get("disruption_left", jnp.zeros(1, dtype=int)))
+
+    recorded = recorded * jnp.exp(drift.T + shifts) * jnp.where(disrupted, p("disruption_factor"), 1.0)
     expected = inputs["incidence"] * recorded * jnp.where(stocked_out, p("stockout_factor"), 1.0)
-    return {"expected_reported": expected, "is_reported": is_reported}, {"stockout_left": stock_left, "outage_left": outage_left}
+    # Closures: from the period a facility closes it never reports again.
+    closures = numpyro.sample("closure_starts", dist.Bernoulli(p("closure_rate") / per_month).expand([n, m]))
+    closed = state.get("closed", jnp.zeros(n, dtype=bool))[:, None] | (jnp.cumsum(closures, axis=1) > 0)
+    # Gaps shared by the facilities of a parent: sampled last, so that a rate of zero leaves all else as it was.
+    parent, n_parents = ctx.parent_index
+    gap_periods = numpyro.sample("shared_gap_periods", dist.Bernoulli(p("shared_gap_rate") / per_month).expand([n_parents, m]))
+    gap_hits = numpyro.sample("shared_gap_hits", dist.Bernoulli(jnp.broadcast_to(p("shared_gap_share"), (n, m))))
+    is_reported = is_reported & ~(gap_periods.astype(bool)[parent] & gap_hits.astype(bool))
+    new_state = {"stockout_left": stock_left, "outage_left": outage_left, "recording_noise": last_noise,
+                 "level_shift": shifts[:, -1], "disruption_left": disruption_left, "closed": closed[:, -1]}
+    return {"expected_reported": expected, "is_reported": is_reported & ~closed, "steady_reported": steady}, new_state

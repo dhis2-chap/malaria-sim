@@ -11,7 +11,7 @@ from numpyro import handlers
 
 from malaria_sim import Context, default_priors, load, load_checkpoint, period_start, save_checkpoint, simulate_dataset
 from malaria_sim.config import apply_options
-from malaria_sim.modules import DEFAULT_PIPELINE, dynamics
+from malaria_sim.modules import DEFAULT_PIPELINE, LATENT_PIPELINE, dynamics
 from malaria_sim.priors import Params, sample_spec
 from malaria_sim.space import facility_coordinates
 
@@ -59,7 +59,7 @@ def test_parameter_names_are_unique_across_modules():
 
 
 def test_every_module_has_a_prior_file():
-    assert {module.NAME for module in DEFAULT_PIPELINE} == set(default_priors())
+    assert {module.NAME for module in DEFAULT_PIPELINE + LATENT_PIPELINE} == set(default_priors())
 
 
 @pytest.mark.parametrize("period", ["month", "week"])
@@ -95,14 +95,16 @@ def test_unknown_option_fails():
 
 def test_continuing_from_a_checkpoint_matches_one_run(tmp_path, monthly):
     """With the per-period habitat noise off, transmission is deterministic given the world, so a run continued
-    from a checkpoint must reproduce the same incidence as one run over all periods."""
+    from a checkpoint must reproduce the same incidence as one run over all periods. Stockouts are off too: they
+    are per-period randomness, drawn afresh with the continued run's seed."""
     df, coords, _ = monthly
-    full, _ = simulate_with(df, coords, {})
+    options = {"stockout_rate": 0.0}
+    full, _ = simulate_with(df, coords, options)
     first = df[df["time_period"] < "2017"]
     rest = df[df["time_period"] >= "2017"]
-    _, checkpoint = simulate_with(first, coords, {})
+    _, checkpoint = simulate_with(first, coords, options)
     save_checkpoint(checkpoint, tmp_path / "cp.npz")
-    continued, _ = simulate_with(rest, coords, {}, seed=99, checkpoint=load_checkpoint(tmp_path / "cp.npz"))
+    continued, _ = simulate_with(rest, coords, options, seed=99, checkpoint=load_checkpoint(tmp_path / "cp.npz"))
     expected = full[full["time_period"] >= "2017"].reset_index(drop=True)
     np.testing.assert_allclose(continued["true_incidence"], expected["true_incidence"], rtol=1e-4)
     np.testing.assert_allclose(continued["true_expected_reported"] / continued["true_incidence"],
@@ -147,6 +149,87 @@ def test_bed_nets_reduce_cases_after_the_campaign(monthly):
     before, after = without["time_period"] < "2016", without["time_period"] >= "2016-06"
     np.testing.assert_allclose(nets.loc[before, "true_incidence"], without.loc[before, "true_incidence"], rtol=1e-5)
     assert nets.loc[after, "true_incidence"].sum() < 0.7 * without.loc[after, "true_incidence"].sum()
+
+
+def test_spraying_suppresses_cases_and_they_return_when_it_stops(tmp_path):
+    df, coords, _ = make_covariates(tmp_path, n_facilities=3, n_years=6)
+    without, _ = simulate_with(df, coords, {})
+    irs = {"irs_start_year": 2016, "irs_stop_year": 2017, "irs_sprayed_fraction": 1.0}
+    sprayed, _ = simulate_with(df, coords, irs)
+    period = without["time_period"]
+    before, during, late = period < "2016", period.between("2016-06", "2017-12"), period >= "2019-06"
+    np.testing.assert_allclose(sprayed.loc[before, "true_incidence"], without.loc[before, "true_incidence"], rtol=1e-5)
+    assert sprayed.loc[during, "true_incidence"].sum() < 0.5 * without.loc[during, "true_incidence"].sum()
+    assert sprayed.loc[during, "true_irs_effect"].gt(0).all() and sprayed.loc[late, "true_irs_effect"].eq(0).all()
+    assert sprayed.loc[late, "true_incidence"].sum() > 0.7 * without.loc[late, "true_incidence"].sum()
+
+
+def test_shared_habitat_noise_moves_facilities_together(monthly):
+    df, coords, _ = monthly
+    noisy = {"habitat_noise_sd": 1.0, "habitat_noise_ar": 0.9}
+
+    def incidence(options):
+        out, _ = simulate_with(df, coords, options)
+        return np.log(out.pivot(index="time_period", columns="location", values="true_incidence"))
+
+    calm = incidence({**noisy, "habitat_noise_sd": 0.0})
+
+    def mean_correlation(shared):
+        # The noise's own effect: log incidence relative to the same world without habitat noise.
+        corr = (incidence({**noisy, "habitat_noise_shared": shared}) - calm).corr().to_numpy()
+        return corr[np.triu_indices_from(corr, 1)].mean()
+
+    assert mean_correlation(1.0) > mean_correlation(0.0) + 0.3
+
+
+def test_habitat_trend_lowers_cases_over_the_years(monthly):
+    df, coords, _ = monthly
+    flat, _ = simulate_with(df, coords, {})
+    falling, _ = simulate_with(df, coords, {"habitat_trend": -0.5})
+    periods = sorted(flat["time_period"].unique())
+    first, last = flat["time_period"].isin(periods[:6]), flat["time_period"].isin(periods[-12:])
+
+    def share(mask):
+        return falling.loc[mask, "true_incidence"].sum() / flat.loc[mask, "true_incidence"].sum()
+
+    assert share(first) > 0.8
+    assert share(last) < 0.7
+
+
+def test_recording_drift_shifts_and_disruptions_change_only_what_is_recorded(monthly):
+    df, coords, _ = monthly
+    base, _ = simulate_with(df, coords, {"stockout_rate": 0.0})
+    options = {"stockout_rate": 0.0, "recording_noise_sd": 0.3, "level_shift_rate": 0.1,
+               "disruption_rate": 0.2, "disruption_factor": 0.5}
+    changed, _ = simulate_with(df, coords, options)
+    np.testing.assert_allclose(changed["true_incidence"], base["true_incidence"], rtol=1e-5)
+    ratio = changed["true_expected_reported"] / base["true_expected_reported"]
+    assert ratio.std() > 0.1
+    # Disruptions hit every facility in the same months.
+    by_month = ratio.groupby(changed["time_period"]).min()
+    assert (by_month < 0.6).any()
+
+
+def test_mobility_evens_out_incidence_between_facilities(monthly):
+    df, coords, _ = monthly
+    # Low and uneven transmission, where incidence follows the force of infection (it saturates when high).
+    varied = {"larval_capacity": {"value": 0.05, "facility": {"sd": 1.5, "scale": "log"}}}
+
+    def spread(options):
+        out, _ = simulate_with(df, coords, {**varied, **options})
+        per_person = (out["true_incidence"] / out["population"]).groupby(out["location"]).mean()
+        return np.log(per_person).std()
+
+    assert spread({"mobility": 0.8, "mobility_range_km": 1000.0}) < 0.8 * spread({})
+
+
+def test_new_parameters_can_be_drawn_from_distributions(monthly):
+    # Parameters are sampled on first use; one used only inside a scan must still be sampled outside it.
+    df, coords, _ = monthly
+    drawn = {name: {"dist": "uniform", "low": 0.05, "high": 0.2} for name in (
+        "recording_noise_sd", "level_shift_rate", "disruption_rate", "flushing", "mobility", "habitat_noise_shared")}
+    out, _ = simulate_with(df, coords, {**drawn, "habitat_trend": {"dist": "normal", "loc": 0.0, "scale": 0.1}})
+    assert out["true_incidence"].notna().all()
 
 
 def test_chemoprevention_reduces_cases_in_its_window(monthly):
@@ -233,7 +316,7 @@ def test_spatial_variation_is_smooth():
             values = np.log(np.asarray(Params("m", {"p": spec}, ctx)("p"))[:, 0])
         gaps.append(abs(values[0] - values[1]))
         spreads.append(values[2:].std())
-    assert max(gaps) < 0.01
+    assert max(gaps) < 0.05  # the kernel nugget (1e-4) adds a little independent variation
     assert 0.7 < np.mean(spreads) < 1.3
 
 

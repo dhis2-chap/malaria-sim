@@ -1,0 +1,43 @@
+# scripts/calibrate_reporting.py with --truth: as reporting_calibration.yaml, with the parents' curves taken from
+# the true monthly totals and the gap between reported and true totals (gap_*) in the distance.
+
+fixed:
+  reporting_trend: 0.0
+  recording_noise_shared: 0.0
+  disruption_rate: 0.0
+
+ranges:
+  baseline_cases: {low: 10, high: 400, scale: log}
+  baseline_cases.sd: {low: 0.8, high: 2.5}
+  parent_level_sd: {low: 0.3, high: 2.0}
+  completeness: {low: 0.5, high: 0.995, scale: logit}
+  completeness.sd: {low: 0.0, high: 2.0}
+  outage_rate: {low: 0.0005, high: 0.05, scale: log}
+  outage_max_months: {low: 2, high: 24}
+  late_start_fraction: {low: 0.0, high: 0.25}
+  late_start_max_months: {low: 6, high: 60}
+  closure_rate: {low: 0.0003, high: 0.03, scale: log}
+  recording_noise_sd: {low: 0.0, high: 1.5}
+  recording_noise_ar: {low: 0.05, high: 0.98}
+  level_shift_rate: {low: 0.0005, high: 0.05, scale: log}
+  level_shift_sd: {low: 0.2, high: 1.5}
+  stockout_rate: {low: 0.001, high: 0.1, scale: log}
+  dispersion: {low: 0.5, high: 50, scale: log}
+  outlier_rate: {low: 0.0005, high: 0.03, scale: log}
+
+# Left out of the distance: the parents' curves, which are taken from the data (the reported ones and the true).
+exclude:
+  - season_log_range
+  - season_peak_month
+  - parent_anomaly_sd
+  - parent_anomaly_ac_1_months
+  - parent_anomaly_ac_3_months
+  - parent_anomaly_shared
+  - gap_months_q10
+  - truth_season_log_range
+  - truth_season_peak_month
+  - truth_peak_quarter_share
+  - truth_anomaly_sd
+  - truth_anomaly_ac_1_months
+  - truth_anomaly_ac_3_months
+  - truth_anomaly_shared

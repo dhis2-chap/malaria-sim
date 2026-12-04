@@ -1,0 +1,24 @@
+# Reporting of dengue cases (malaria_sim/modules/reporting.py): passive surveillance of symptomatic cases.
+# Southeast Asia: roughly 1 in 8 to 1 in 10 symptomatic cases is reported (Undurraga et al. 2013, PLoS NTD 7:e2056).
+confirmation_rate:                   # share of symptomatic cases reported
+  value: {dist: beta, mean: 0.12, concentration: 20}  # recalibrated per world to the reported level
+  facility: {sd: 0.5, scale: logit}
+reporting_trend: 0.0
+recording_noise_sd: 0.1
+recording_noise_ar: 0.8
+recording_noise_shared: 0.5
+level_shift_rate: 0.0
+level_shift_sd: 0.3
+disruption_rate: 0.0
+disruption_max_months: 4
+disruption_factor: 0.6
+stockout_rate: 0.0                   # no test-kit stockouts: cases are reported on clinical grounds
+stockout_factor: 1.0
+completeness: 0.99
+outage_rate: 0.0
+outage_max_months: 6
+late_start_fraction: 0.0
+late_start_max_months: 12
+closure_rate: 0.0                 # per facility month: the facility stops reporting for good
+shared_gap_rate: 0.0               # per parent month: a period many of its facilities miss together
+shared_gap_share: 0.7              # share of the parent's facilities that miss such a period

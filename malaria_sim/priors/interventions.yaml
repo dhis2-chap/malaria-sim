@@ -7,6 +7,19 @@ itn_coverage:                     # share of people covered right after a campai
 itn_half_life_years: 2.0
 itn_biting_reduction: 0.5         # fewer bites for covered people
 itn_mortality_increase: 0.5       # rise in mosquito mortality at full effective coverage
+irs_start_year: 0                 # first year of indoor residual spraying; 0 means none
+irs_stop_year: 0                  # last year of spraying; 0 means it never stops
+irs_rollout_years: 0.0            # years between the first and the last sprayed location starting
+irs_sprayed_fraction: 0.5         # share of locations sprayed, those with the highest priority
+irs_priority_temperature: 0.0      # weight of warmth (standardised mean temperature) in the priority
+irs_priority:                     # which locations are sprayed first; only the ranking matters
+  value: 0.0
+  facility: {sd: 1.0, scale: identity, spatial_fraction: 0.8, range_km: 50.0}
+irs_round_months: [2, 9]          # months of the spray rounds each year
+irs_coverage: 0.9                 # share of houses sprayed in a round
+irs_decay_months: 4.0             # time constant of the insecticide's decay on the walls
+irs_mortality_increase: 2.0       # rise in mosquito mortality at full effect (kills resting mosquitoes)
+irs_biting_reduction: 0.1         # fewer bites at full effect (repellency)
 smc_start_year: 0                 # first year of seasonal chemoprevention; 0 means none
 smc_first_month: 7
 smc_last_month: 10                # may be before the first month to wrap the new year

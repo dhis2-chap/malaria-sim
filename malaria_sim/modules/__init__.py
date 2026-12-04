@@ -15,6 +15,8 @@ inputs and outputs (for example a P. vivax model in place of ``dynamics``) witho
 the rest.
 """
 
-from . import climate, dynamics, interventions, noise, reporting
+from . import climate, dynamics, interventions, latent_incidence, noise, reporting
 
 DEFAULT_PIPELINE = (climate, interventions, dynamics, reporting, noise)
+# Reporting on its own: incidence is a latent curve per parent, with no climate or transmission.
+LATENT_PIPELINE = (latent_incidence, reporting, noise)

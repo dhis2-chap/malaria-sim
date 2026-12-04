@@ -1,0 +1,22 @@
+# Dengue dynamics: four serotypes, Aedes aegypti. See dengue/dynamics.py.
+larval_capacity:                     # larval carrying capacity per person at full habitat: sets transmission.
+  value: 0.001                       # About 1 adult female per person; 0.0003-0.003 gives epidemics every 2-4 years
+  facility: {sd: 0.5, scale: log, spatial_fraction: 0.6, range_km: 100.0}
+intrinsic_incubation_days: 5.9       # Chan & Johansson 2012 (PLoS ONE 7:e50972): mean 5.9 days
+infectious_days: 5.0                 # viraemic period, 4-6 days
+cross_protection_years: 1.5          # after a first infection, protection against all serotypes (Reich et al. 2013: ~2 years)
+symptomatic_primary: 0.18            # Clapham, Cummings & Johansson 2017 (PLoS NTD 11:e0005926): 0.18
+symptomatic_secondary: 0.41          # same: 0.41 (antibody enhancement)
+secondary_infectiousness: 1.0        # infectiousness of second relative to first infections
+imported_per_million_per_year: 20.0  # infections from elsewhere per serotype
+import_noise_sd: 1.0                 # sd of the log noise on imports (sparks)
+import_noise_ar: 0.8                 # month-to-month autocorrelation of that noise
+import_noise_shared: 0.7             # share of that noise common to all locations (introductions into the country)
+life_expectancy_years: 70.0          # sets the birth rate, which replenishes the naive
+habitat_noise_sd: 0.2                # sd of the log noise on larval habitat
+habitat_noise_ar: 0.7
+habitat_noise_shared: 0.5
+habitat_trend: 0.0                   # yearly change of habitat on the log scale (urbanisation, vector control)
+mobility: 0.05                       # share of exposure at nearby locations
+mobility_range_km: 50.0
+burn_in_years: 40                    # years of the first year's climate before the first period

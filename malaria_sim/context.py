@@ -10,7 +10,10 @@ from .space import distance_km
 
 
 def period_start(period: str) -> date:
-    """Start date of a period label: ``YYYY-MM`` (month), ``YYYY-Www`` or ``start/end`` (week)."""
+    """Start date of a period label: ``YYYY-MM`` (month), ``YYYY-Www`` or ``start/end`` (week), ``YYYY-MM-DD``
+    (day)."""
+    if is_daily(period):
+        return date.fromisoformat(period)
     if "/" in period:
         return date.fromisoformat(period.split("/")[0])
     if "-W" in period:
@@ -20,12 +23,18 @@ def period_start(period: str) -> date:
     return date(int(year), int(month), 1)
 
 
+def is_daily(period: str) -> bool:
+    return "/" not in period and "-W" not in period and period.count("-") == 2
+
+
 def periods_per_year(period: str) -> float:
-    """12 for monthly periods, 365.25 / 7 for weekly ones."""
+    """12 for monthly periods, 365.25 / 7 for weekly ones, 365.25 for daily ones."""
+    if is_daily(period):
+        return 365.25
     return 365.25 / 7 if "/" in period or "-W" in period else 12.0
 
 
-COVARIATES = ("rainfall", "mean_temperature", "population")
+COVARIATES = ("rainfall", "mean_temperature", "population", "incidence_shape")
 
 
 @dataclass
@@ -34,6 +43,7 @@ class Context:
 
     ``data`` holds the covariates as arrays of shape (facilities, periods). ``period_offset`` counts the periods
     simulated before the first one here, so a simulation continued from a checkpoint keeps its clock.
+    ``parents`` names each facility's parent (district), for modules that group facilities.
     """
 
     locations: list[str]
@@ -41,20 +51,26 @@ class Context:
     periods: list[str]
     data: dict[str, np.ndarray]
     period_offset: int = 0
+    parents: list[str] | None = None
 
     @classmethod
-    def from_frame(cls, df: pd.DataFrame, coords: dict[str, tuple[float, float]], period_offset: int = 0) -> "Context":
+    def from_frame(cls, df: pd.DataFrame, coords: dict[str, tuple[float, float]] | None, period_offset: int = 0,
+                   parents: dict[str, str] | None = None) -> "Context":
+        """``coords`` may be ``None`` when no module uses distances; the covariates are those ``df`` has."""
         df = df.assign(location=df["location"].astype(str), time_period=df["time_period"].astype(str))
-        missing = sorted(set(df["location"]) - set(coords))
-        if missing:
-            raise ValueError(f"no polygon for locations {missing[:5]}{'...' if len(missing) > 5 else ''}")
+        for name, mapping in (("polygon", coords), ("parent", parents)):
+            missing = sorted(set(df["location"]) - set(mapping)) if mapping is not None else []
+            if missing:
+                raise ValueError(f"no {name} for locations {missing[:5]}{'...' if len(missing) > 5 else ''}")
         locations = sorted(df["location"].unique())
         periods = sorted(df["time_period"].unique())
         if len(df) != len(locations) * len(periods) or df.duplicated(["location", "time_period"]).any():
             raise ValueError("every facility needs exactly one row for every period")
         wide = {name: df.pivot(index="location", columns="time_period", values=name).loc[locations, periods].to_numpy(float)
-                for name in COVARIATES}
-        return cls(locations, np.array([coords[loc] for loc in locations]), periods, wide, period_offset)
+                for name in COVARIATES if name in df.columns}
+        points = np.array([coords[loc] for loc in locations]) if coords is not None else np.full((len(locations), 2), np.nan)
+        return cls(locations, points, periods, wide, period_offset,
+                   [str(parents[loc]) for loc in locations] if parents is not None else None)
 
     @property
     def n_facilities(self) -> int:
@@ -63,6 +79,14 @@ class Context:
     @property
     def n_periods(self) -> int:
         return len(self.periods)
+
+    @property
+    def parent_index(self) -> tuple[np.ndarray, int]:
+        """Each facility's parent as an index, and the number of parents; one shared parent when none are given."""
+        if self.parents is None:
+            return np.zeros(self.n_facilities, dtype=int), 1
+        names, index = np.unique(self.parents, return_inverse=True)
+        return index, len(names)
 
     @property
     def per_year(self) -> float:
@@ -80,6 +104,8 @@ class Context:
     @property
     def steps_per_period(self) -> int:
         """Time steps of the transmission model per period: about one day each."""
+        if self.per_year == 365.25:
+            return 1
         return 30 if self.per_year == 12 else 7
 
     @property
@@ -91,6 +117,8 @@ class Context:
         """Length of each period in days."""
         starts = self.starts
         last = starts[-1]
+        if self.per_year == 365.25:
+            return np.ones(len(starts))
         if self.per_year == 12:
             after_last = date(last.year + last.month // 12, last.month % 12 + 1, 1)
         else:

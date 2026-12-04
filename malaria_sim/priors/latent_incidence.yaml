@@ -1,0 +1,12 @@
+# Latent incidence, in place of climate and transmission. See modules/latent_incidence.py.
+baseline_cases:                   # treated cases a year at a facility
+  value: 60.0
+  facility: {sd: 1.5, scale: log}
+parent_level_sd: 0.7              # log sd of a parent's level, shared by its facilities
+season_amplitude: 1.6             # half the log range between the peak and the trough of the season
+season_amplitude_parent_sd: 0.2   # log sd of the amplitude between parents
+season_peak_month: 10.8           # 1.0 is the start of January
+season_peak_parent_sd: 0.5        # months
+incidence_anomaly_sd: 0.5         # sd of the log anomalies of a parent's curve
+incidence_anomaly_ar: 0.9         # their month-to-month autocorrelation
+incidence_anomaly_shared: 0.5     # share of them common to all parents

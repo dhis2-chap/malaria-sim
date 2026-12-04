@@ -1,0 +1,34 @@
+# Dengue climate: Aedes aegypti and dengue virus traits. See dengue/climate.py.
+# Thermal performance curves of Mordecai et al. (2017, PLoS NTD 11:e0005568), Ae. aegypti, posterior means of
+# their fits (Briere: c T (T - T0) sqrt(Tm - T); quadratic: c (T - T0) (Tm - T)).
+biting_c: 2.02e-4                    # Briere; bites per mosquito per day (a)
+biting_tmin: 13.35
+biting_tmax: 40.08
+egg_c: 8.56e-3                       # Briere; eggs per female per day (EFD)
+egg_tmin: 14.58
+egg_tmax: 34.61
+larval_survival_c: 5.99e-3           # quadratic; probability an egg becomes an adult (pEA)
+larval_survival_tmin: 13.56
+larval_survival_tmax: 38.29
+larval_development_c: 7.86e-5        # Briere; 1 / days from egg to adult (MDR)
+larval_development_tmin: 11.36
+larval_development_tmax: 39.17
+lifespan_c: 1.48e-1                  # quadratic; adult lifespan in days (lf)
+lifespan_tmin: 9.16
+lifespan_tmax: 37.73
+virus_development_c: 6.56e-5         # Briere; 1 / extrinsic incubation days (PDR)
+virus_development_tmin: 10.68
+virus_development_tmax: 45.90
+mosquito_to_human_c: 8.49e-4         # Briere; b
+mosquito_to_human_tmin: 17.05
+mosquito_to_human_tmax: 35.83
+human_to_mosquito_c: 4.91e-4         # Briere; c
+human_to_mosquito_tmin: 12.22
+human_to_mosquito_tmax: 37.46
+# Rainfall to container habitat.
+water_memory_days: 20.0              # time constant of the water in rain-filled containers
+habitat_half_saturation_mm: 100.0    # stored water at which rain-filled habitat is half its maximum
+permanent_habitat: 0.4               # share of habitat in stored water, independent of rain
+flushing: 0.0                        # strength of flushing by heavy rain; 0 means none
+flushing_threshold_mm: 400.0         # monthly rain above which flushing starts
+dry_season_mortality: 0.0           # rise in adult mortality when dry (low humidity); 0 means none

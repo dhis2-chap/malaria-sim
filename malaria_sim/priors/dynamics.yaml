@@ -22,4 +22,8 @@ imported_per_1000_per_year:       # infections acquired elsewhere
 life_expectancy_years: 60.0
 habitat_noise_sd: 0.3             # sd of the log noise on larval habitat
 habitat_noise_ar: 0.7             # month-to-month autocorrelation of that noise
+habitat_noise_shared: 0.0         # share of that noise common to all facilities (regional weather)
+habitat_trend: 0.0                # yearly change of larval habitat on the log scale (development, land use)
+mobility: 0.0                     # share of exposure that happens at nearby facilities (travel)
+mobility_range_km: 20.0           # distance scale of that travel
 burn_in_years: 8                  # years of the first year's climate run before the first period

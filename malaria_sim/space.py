@@ -34,5 +34,5 @@ def distance_km(coords: np.ndarray) -> np.ndarray:
 
 def spatial_normal(distances: np.ndarray, range_km, white_noise):
     """Turn independent standard normals at the facilities into a smooth unit-variance spatial field."""
-    kernel = jnp.exp(-0.5 * (jnp.asarray(distances) / range_km) ** 2) + 1e-6 * jnp.eye(len(distances))
+    kernel = jnp.exp(-0.5 * (jnp.asarray(distances) / range_km) ** 2) + 1e-4 * jnp.eye(len(distances))  # 1e-6 fails in float32 for many close facilities
     return jnp.linalg.cholesky(kernel) @ white_noise

@@ -26,3 +26,5 @@ adult_survival_q0: 0.522
 water_memory_days: 30.0           # time constant of the standing-water pool
 habitat_half_saturation_mm: 150.0 # stored water at which rain-fed habitat is half its maximum
 permanent_habitat: 0.05           # share of habitat that does not depend on rain
+flushing: 0.0                     # strength of larval flushing by heavy rain; 0 means none
+flushing_threshold_mm: 300.0      # monthly rain above which flushing starts

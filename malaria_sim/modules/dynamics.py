@@ -15,7 +15,9 @@ incubation period has a realistic, peaked distribution; each stage lasts a third
 Mosquitoes are infected at ``biting_rate * vector_competence`` times the infectiousness of people.
 
 **People.** Susceptible ``S`` are infected at the force of infection
-``biting_rate * mosquito_to_human * Iv * (1 - infection_protection) + imported``, pass the liver stage ``ES``
+``biting_rate * mosquito_to_human * Iv * (1 - infection_protection) + imported``, of which a share ``mobility``
+is instead the force of infection at nearby facilities (people travel and are bitten there; weighted by
+``exp(-distance / mobility_range_km)``), so epidemics spread between neighbours. They pass the liver stage ``ES``
 and then become clinical with probability ``clinical_probability_naive`` or asymptomatic ``A``. Clinical cases
 seek care with probability ``treatment_seeking`` and are treated ``T``; the rest stay clinical and untreated
 ``C`` before becoming asymptomatic. Treated and asymptomatic infections clear to ``R``, who have clinical
@@ -70,13 +72,24 @@ def _split(x, rates: dict, h) -> dict:
     return {name: out * rate / jnp.maximum(total, 1e-12) for name, rate in rates.items()}
 
 
+def _neighbours(distances, range_km):
+    """Where a facility's travellers go: other facilities weighted by ``exp(-distance / range_km)``, rows summing
+    to one (to itself when it has no neighbours)."""
+    distances = jnp.asarray(distances)
+    n = len(distances)
+    weight = jnp.exp(-distances / range_km) * (1 - jnp.eye(n))
+    total = weight.sum(axis=1, keepdims=True)
+    return jnp.where(total > 1e-12, weight / jnp.maximum(total, 1e-12), jnp.eye(n))
+
+
 def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     """Advance the state by ``h`` days; ``x`` holds this period's inputs and ``k`` the facility constants."""
     bite = x["biting_rate"] * x["biting_multiplier"]
     mu_v = x["mosquito_mortality"] * x["mosquito_mortality_multiplier"]
     infectious = k["inf_c"] * s["C"] + k["inf_t"] * s["T"] + k["inf_a"] * s["A"]
     lam_v = bite * x["vector_competence"] * infectious
-    lam_h = bite * k["b"] * s["Iv"] * (1 - x["infection_protection"]) + k["imported"]
+    local = bite * k["b"] * s["Iv"] * (1 - x["infection_protection"])
+    lam_h = (1 - k["mobility"]) * local + k["mobility"] * (k["neighbours"] @ local) + k["imported"]
 
     # Larvae: eggs in; development and density-dependent death out (exact for constant inflow over the step).
     survival = jnp.clip(x["larval_survival"], 1e-3, 1.0)
@@ -172,6 +185,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "inf_a": p.per_facility("infectiousness_asymptomatic"),
         "imported": p.per_facility("imported_per_1000_per_year") / 1000 / 365.25,
         "death": 1 / (365.25 * p.per_facility("life_expectancy_years")),
+        "mobility": p.per_facility("mobility"),
+        "neighbours": _neighbours(ctx.distances(), p("mobility_range_km")),
     }
     capacity = p.per_facility("larval_capacity")
 
@@ -179,6 +194,11 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     ar = p("habitat_noise_ar") ** (1 / ctx.per_month)
     noise_sd = p("habitat_noise_sd")
     innovations = numpyro.sample("habitat_noise_innovations", dist.Normal(0, 1).expand([m, n]))
+    # A share of the innovations is common to all facilities (weather anomalies span a region), so the noise
+    # does not average away when facilities are summed to districts.
+    common = numpyro.sample("habitat_noise_common", dist.Normal(0, 1).expand([m]))
+    shared = p("habitat_noise_shared")
+    innovations = jnp.sqrt(shared) * common[:, None] + jnp.sqrt(1 - shared) * innovations
     previous = state["noise"] if state else jnp.zeros(n)
 
     def ar_step(prev, z):
@@ -191,7 +211,10 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         return jnp.broadcast_to(jnp.asarray(inputs[name], dtype=float), (n, m)).T
 
     xs = {name: per_period(name) for name in INPUTS if name != "habitat"}
-    xs["capacity"] = capacity[None, :] * per_period("habitat") * jnp.exp(noise)
+    # Slow change in larval habitat (development, drainage, land use, vector control not modelled otherwise).
+    elapsed_years = jnp.asarray(ctx.elapsed_periods) / ctx.per_year
+    trend = jnp.exp(elapsed_years[:, None] * p.per_facility("habitat_trend")[None, :])
+    xs["capacity"] = capacity[None, :] * per_period("habitat") * jnp.exp(noise) * trend
     xs["days"] = jnp.asarray(ctx.days)
 
     steps = ctx.steps_per_period

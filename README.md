@@ -69,9 +69,9 @@ The modules in `malaria_sim/modules/` run in this order. Each has its own prior 
 | Module | Inputs → outputs | Model |
 |---|---|---|
 | `climate` | temperature, rainfall → mosquito and parasite parameters, larval `habitat` | Thermal performance curves for biting, egg laying, larval survival and development, parasite development, vector competence and adult survival; rainfall fills a draining pool of standing water that sets the larval habitat |
-| `interventions` | calendar → multipliers on biting, mosquito mortality and infection | Bed net campaigns with decaying coverage, and seasonal malaria chemoprevention |
-| `dynamics` | the above, population → `incidence`, `clinical_incidence`, `prevalence`, `eir` | Larvae with density dependence; adult mosquitoes susceptible, incubating (three stages) and infectious; people susceptible, in the liver stage, clinical (treated or not), asymptomatic and clinically immune, with waning immunity, imported infections, births and deaths |
-| `reporting` | incidence → `expected_reported`, `is_reported` | Case confirmation and its trend, test-kit stockouts, completeness, reporting outages and facilities that start late |
+| `interventions` | calendar → multipliers on biting, mosquito mortality and infection, `irs_effect` | Bed net campaigns with decaying coverage; indoor residual spraying rolled out to the highest-priority locations, in rounds with decaying insecticide, and withdrawn; seasonal malaria chemoprevention |
+| `dynamics` | the above, population → `incidence`, `clinical_incidence`, `prevalence`, `eir` | Larvae with density dependence; adult mosquitoes susceptible, incubating (three stages) and infectious; people susceptible, in the liver stage, clinical (treated or not), asymptomatic and clinically immune, with waning immunity, imported infections, births and deaths; autocorrelated noise on the larval habitat, partly shared by all facilities (`habitat_noise_shared`) |
+| `reporting` | incidence → `expected_reported`, `is_reported` | Case confirmation and its trend, test-kit stockouts, completeness, reporting outages, facilities that start late and facilities that close |
 | `noise` | expected reported → `cases` | Negative binomial counts and data-entry outliers |
 
 `malaria_sim/space.py` provides the spatial structure: parameters that vary between facilities can have a
@@ -80,7 +80,9 @@ spatially smooth part, drawn from a Gaussian process over the facilities' distan
 `incidence` is the clinical cases treated at the facility, the cases it can report. Because immunity builds up
 with exposure, clinical incidence levels off as transmission rises, while prevalence and the entomological
 inoculation rate (`eir`) keep rising; below a threshold of mosquito density, local transmission dies out and only
-imported cases remain. Seasonality is strongest at moderate transmission.
+imported cases remain. Seasonality is strongest at moderate transmission. When spraying stops, transmission
+returns to people whose clinical immunity has waned, so cases rebound above their level before spraying for a
+year or two.
 
 Modules pass named arrays to each other and nothing else, so a module can be replaced by another with the same
 inputs and outputs: pass a different `pipeline` to `malaria_sim.simulate_dataset`. A P. vivax model with relapses
@@ -90,6 +92,40 @@ The thermal curve parameters in `priors/climate.yaml` are approximate and must b
 fits (Mordecai et al. 2013, Ecology Letters 16:22-30) before the simulator is used for research. The default
 `larval_capacity` is calibrated to give about 20 infectious bites per person a year with the covariates from
 `scripts/make_covariates.py`.
+
+## Calibrating reporting without climate
+
+`LATENT_PIPELINE` (`latent_incidence`, `reporting`, `noise`) needs no covariates and no coordinates, only the
+facilities, the periods and each facility's parent. `latent_incidence` gives every facility a level and every
+parent a curve over time (a season plus autocorrelated anomalies, or the observed parent totals when the data has
+a column `incidence_shape`). Facilities of a parent share the curve, so what differs between them is left for
+`reporting` to explain. Reporting changes common to a whole parent or to all facilities cannot be told from
+incidence this way.
+
+`malaria_sim/summary.py` computes summary statistics that compare each facility with the other facilities of its
+parent: zeros where cases were expected, runs of zeros and their lengths, late starts, and the spread and
+persistence of log(count / expected). Missing values count as zero, because exports often do not tell the two
+apart.
+
+```
+uv run python scripts/split_calibration.py facility.csv   # writes facility_calibration.csv and facility_test.csv (last year)
+uv run python scripts/compare_reporting.py facility_calibration.csv child_to_parent.csv --n-worlds 5 [--priors FILE] [--observed-shape]
+```
+
+The second command prints the statistics of the observed data beside those of worlds drawn from the priors.
+
+`scripts/calibrate_reporting.py` then estimates the facilities' levels and the reporting and noise parameters by
+approximate Bayesian computation (`malaria_sim/calibration.py`): it simulates with parameters drawn from the
+ranges in `examples/reporting_calibration.yaml`, keeps those whose statistics come closest to the observed ones,
+and repeats around them for several rounds. The parents' curves are taken from the observed parent totals.
+
+```
+uv run python scripts/calibrate_reporting.py facility_calibration.csv child_to_parent.csv output/reporting --test facility_test.csv
+```
+
+It writes the kept parameter sets (`posterior.csv`), their medians and intervals (`parameters.csv`), the medians
+as a priors file (`posterior.yaml`), and the observed statistics beside simulations from the posterior, on the
+calibration periods (`fit_calibration.csv`) and on the held-out ones (`fit_test.csv`).
 
 ## Priors
 
@@ -137,6 +173,76 @@ periods.
 
 Without a checkpoint, the transmission model first runs `burn_in_years` of the first year's climate, so it starts
 near its seasonal equilibrium. Rows that already have `disease_cases` keep their values.
+
+## Dengue (`malaria_sim/dengue/`)
+
+A second disease on the same framework, not yet released. It uses its own climate and dynamics modules and the
+malaria simulator's `reporting` and `noise` modules, with default priors in `malaria_sim/dengue/priors/`:
+
+```python
+from malaria_sim import dengue
+from malaria_sim.model import run
+
+arrays, checkpoint = run(ctx, dengue.default_priors(), seed, pipeline=dengue.PIPELINE)
+```
+
+- **Climate** (`dengue/climate.py`): temperature sets the *Aedes aegypti* and virus traits through the thermal
+  performance curves of Mordecai et al. 2017 (*PLoS NTD* 11:e0005568; the fitted values as reproduced by Caldwell
+  et al. 2021, *Nat Commun* 12:1233). The traits are biting rate, eggs, larval survival and development, adult
+  lifespan, extrinsic incubation, and the two transmission probabilities. Transmission is possible between about
+  18 and 34 C, with a peak near 29 C. Rainfall fills container habitat on top of a permanent part, which stands
+  for stored water.
+- **Dynamics** (`dengue/dynamics.py`): mosquitoes as in the malaria model, with one incubation and infectious
+  class per serotype.
+  - People are naive, or have had one or two infections. Four serotypes circulate.
+  - After a first infection, people are protected against all serotypes for a while (Reich et al. 2013, *J R Soc
+    Interface* 10:20130414; Wearing & Rohani 2006, *PNAS* 103:11802), then are susceptible to the other three.
+    After a second infection they are immune to all.
+  - 18% of first and 41% of second infections are symptomatic (Clapham et al. 2017, *PLoS NTD* 11:e0005926).
+  - Births replenish the naive.
+  - Imported infections per serotype, with noise partly shared between locations, reseed serotypes and shift the
+    2-4 year cycles.
+- **Reporting:** the malaria simulator's reporting module, applied to symptomatic cases. By default about 12% of
+  symptomatic cases are reported (Undurraga et al. 2013, *PLoS NTD* 7:e2056), with no test-kit stockouts.
+
+The output is the reported cases, `cases`. The other outputs are `incidence` (symptomatic cases), `infections`,
+`naive_share` and `seroprevalence`. `tests/test_dengue.py` checks that outputs are finite, that people are
+conserved, that a cold climate cuts transmission, and that a run can continue from a checkpoint.
+
+### Dengue on a daily grid (`malaria_sim/dengue/grid.py`)
+
+The same model can run on grid cells instead of org units, one step a day with each day's weather:
+
+```python
+from malaria_sim.dengue import grid
+arrays, checkpoint = grid.run(cells, units, unit_of_cell, dengue.default_priors(), seed=1)
+```
+
+- `cells` is a `Context` whose periods are days (`YYYY-MM-DD`), with `rainfall` (mm a day), `mean_temperature` and
+  `population` per cell, for example from gridded data such as CHIRPS and ERA5-Land. A cell must lie in one org
+  unit, so cut grid squares at org unit borders.
+- `units` is a `Context` of the org units by their own periods (months or weeks), covering the same days.
+- `unit_of_cell` gives each cell's org unit.
+
+The `climate` and `dynamics` modules run on the cells. Symptomatic cases are summed to org units and periods,
+and the `reporting` and `noise` modules apply there. The arrays are by org unit and period, plus
+`cell_incidence` by cell and day. `Context` accepts daily periods for this (`YYYY-MM-DD`, one step a day).
+`tests/test_dengue_grid.py` checks that cell cases sum to the org units' cases.
+
+## Web app
+
+A React front end in `web/` for setting priors and looking at what they simulate. It edits every prior (fixed,
+a distribution, or varying between facilities, with a histogram of draws), loads `examples/*.yaml` as presets,
+imports and exports prior overrides as YAML, and plots several worlds drawn from the priors: the total over
+facilities per world, the spread between facilities, a map, one facility's cases, prevalence, EIR and climate, and
+the parameter values each world drew. Covariates are generated with `scripts/make_covariates.py`.
+
+```console
+uv run --group web uvicorn malaria_sim.server:app --port 8000   # the API, in the repository root
+cd web && npm install && npm run dev                             # the front end, at http://localhost:5173
+```
+
+Or `npm run build` once in `web/`, and the API serves the built app at http://localhost:8000.
 
 ## Development
 

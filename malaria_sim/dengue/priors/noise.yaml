@@ -1,0 +1,4 @@
+# Observation noise (malaria_sim/modules/noise.py).
+dispersion: 10.0
+outlier_rate: 0.001
+outlier_factor: 5.0

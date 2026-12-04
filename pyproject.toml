@@ -17,6 +17,10 @@ dev = [
     "matplotlib>=3.11.2",
     "pytest",
 ]
+web = [
+    "fastapi",
+    "uvicorn",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

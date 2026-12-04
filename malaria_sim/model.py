@@ -85,16 +85,18 @@ def load_checkpoint(path: str | Path) -> dict:
     return checkpoint
 
 
-def simulate_dataset(df: pd.DataFrame, coords: dict, priors: dict, seed: int, checkpoint: dict | None = None,
-                     truth: bool = False, pipeline: tuple[ModuleType, ...] = DEFAULT_PIPELINE) -> tuple[pd.DataFrame, dict]:
+def simulate_dataset(df: pd.DataFrame, coords: dict | None, priors: dict, seed: int, checkpoint: dict | None = None,
+                     truth: bool = False, pipeline: tuple[ModuleType, ...] = DEFAULT_PIPELINE,
+                     parents: dict[str, str] | None = None) -> tuple[pd.DataFrame, dict]:
     """Simulate ``disease_cases`` where it is missing; rows that already have a value keep it.
 
-    With ``truth``, every module's outputs are added as columns, prefixed ``true_``.
+    With ``truth``, every module's outputs are added as columns, prefixed ``true_``. ``parents`` maps each
+    location to its parent, for pipelines that group facilities (``LATENT_PIPELINE``).
     """
     df = df.assign(location=df["location"].astype(str), time_period=df["time_period"].astype(str))
     if checkpoint and not (df["time_period"] > checkpoint["last_period"]).all():
         raise ValueError(f"a continued simulation must start after the checkpoint's last period, {checkpoint['last_period']}")
-    ctx = Context.from_frame(df, coords, period_offset=checkpoint["next_offset"] if checkpoint else 0)
+    ctx = Context.from_frame(df, coords, period_offset=checkpoint["next_offset"] if checkpoint else 0, parents=parents)
     arrays, new_checkpoint = run(ctx, priors, seed, checkpoint, pipeline)
 
     out = df.sort_values(["location", "time_period"]).reset_index(drop=True)

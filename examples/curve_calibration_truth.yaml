@@ -1,0 +1,29 @@
+# Second stage of scripts/calibrate_reporting.py with --truth: the parents' parametric curves (season and
+# anomalies) fitted to the true monthly totals, with reporting held at the first stage's posterior medians.
+base_priors: output/reporting_calibration_truth/posterior.yaml
+curve: parametric
+
+fixed:
+  reporting_trend: 0.0
+  recording_noise_shared: 0.0
+  disruption_rate: 0.0
+
+ranges:
+  season_amplitude: {low: 0.8, high: 4.0}
+  season_amplitude_parent_sd: {low: 0.0, high: 0.6}
+  season_peak_month: {low: 9.0, high: 12.0}
+  season_peak_parent_sd: {low: 0.0, high: 1.5}
+  incidence_anomaly_sd: {low: 0.1, high: 1.5}
+  incidence_anomaly_ar: {low: 0.05, high: 0.98}
+  incidence_anomaly_shared: {low: 0.0, high: 0.9}
+
+include:
+  - truth_season_log_range
+  - truth_season_peak_month
+  - truth_peak_quarter_share
+  - truth_anomaly_sd
+  - truth_anomaly_ac_1_months
+  - truth_anomaly_ac_3_months
+  - truth_anomaly_shared
+  - parent_level_sd
+  - zero_fraction
