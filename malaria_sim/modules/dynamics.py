@@ -348,8 +348,13 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         year = ctx.first_year
         burn_in = {name: value[:year] for name, value in xs.items()}
         burn_in["capacity"] = capacity[None, :] * per_period("habitat")[:year]
-        for name, neutral in (("biting_multiplier", 1.0), ("mosquito_mortality_multiplier", 1.0), ("infection_protection", 0.0)):
-            burn_in[name] = jnp.full_like(burn_in[name], neutral)
+        # Without interventions by default. With ``burn_in_with_interventions`` the first year's interventions are
+        # taken to have been there all along; otherwise a world whose nets or chemoprevention began before the
+        # first period starts above its own level and falls towards it for years.
+        if not float(p("burn_in_with_interventions")):
+            for name, neutral in (("biting_multiplier", 1.0), ("mosquito_mortality_multiplier", 1.0),
+                                  ("infection_protection", 0.0)):
+                burn_in[name] = jnp.full_like(burn_in[name], neutral)
         start = jax.lax.fori_loop(0, int(p("burn_in_years")),
                                   lambda _, s: simulate_periods(s, burn_in, k, steps)[0], initial_state(capacity))
 

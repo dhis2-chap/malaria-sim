@@ -46,3 +46,4 @@ mobility_range_km: 20.0           # distance scale of that travel
 national_travel: 0.0              # share of exposure on long trips, to the population weighted by distance
 national_travel_range_km: 0.0     # distance scale of those trips; 0 means no decay, the whole area pooled
 burn_in_years: 8                  # years of the first year's climate run before the first period
+burn_in_with_interventions: 0.0   # 1: the first year's interventions are in place through the burn-in
