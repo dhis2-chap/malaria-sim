@@ -8,8 +8,9 @@
   effective coverage.
 - **Indoor residual spraying (IRS)** of the share ``irs_sprayed_fraction`` of locations with the highest
   ``irs_priority`` (varies between locations, typically spatially smooth, so whole areas are sprayed), plus
-  ``irs_priority_temperature`` times the location's standardised mean temperature (programmes target the
-  warmest, most malarious areas). The
+  ``irs_priority_temperature`` times the location's standardised mean temperature and
+  ``irs_priority_rainfall`` times its standardised mean rainfall (programmes target the warmest or wettest,
+  most malarious areas). The
   programme rolls out from ``irs_start_year`` (0 means none): the location with the highest priority starts that
   year and the lowest-priority sprayed one ``irs_rollout_years`` later. Spraying ends for all after
   ``irs_stop_year`` (0 means never). Each year has a spray round in each of ``irs_round_months``, reaching a
@@ -22,8 +23,8 @@
   new year) from ``smc_start_year`` (0 means none); it prevents a share ``smc_effect`` of infections in the
   catchment while it lasts, times the location's ``smc_coverage`` when the data has one (SMC is given in some
   regions only). Without that covariate it is given in the share ``smc_fraction`` of locations with the highest
-  ``smc_priority`` (spatially smooth, so whole areas get it) plus ``smc_priority_temperature`` times the
-  standardised mean temperature, as for spraying; the default fraction is 1, everywhere.
+  ``smc_priority`` (spatially smooth, so whole areas get it) plus ``smc_priority_temperature`` and
+  ``smc_priority_rainfall`` times the standardised mean temperature and rainfall, as for spraying; the default fraction is 1, everywhere.
 
   SMC is given to children, and surveys examine children, so a survey in an SMC area finds less than the
   prevalence of all ages suggests. ``smc_child_protection`` is the share by which SMC lowers prevalence in
@@ -51,12 +52,19 @@ def warmth(ctx: Context) -> jnp.ndarray:
     return (temperature - temperature.mean()) / jnp.maximum(temperature.std(), 1e-6)
 
 
+def wetness(ctx: Context) -> jnp.ndarray:
+    """Each location's mean rainfall, standardised over the locations."""
+    rainfall = jnp.asarray(ctx.data["rainfall"]).mean(axis=1)
+    return (rainfall - rainfall.mean()) / jnp.maximum(rainfall.std(), 1e-6)
+
+
 def smc_where(ctx: Context, p: Params) -> jnp.ndarray:
     """The share of people SMC is given to in each location, (facilities,): the ``smc_coverage`` covariate, or 1
     in the ``smc_fraction`` of locations with the highest priority and 0 elsewhere."""
     fraction = p("smc_fraction")
     # Drawn even when the covariate decides, so that a world is the same with and without the covariate.
-    priority = p.per_facility("smc_priority") + p("smc_priority_temperature") * warmth(ctx)
+    priority = (p.per_facility("smc_priority") + p("smc_priority_temperature") * warmth(ctx)
+                + p("smc_priority_rainfall") * wetness(ctx))
     if "smc_coverage" in ctx.data:
         return jnp.asarray(ctx.data["smc_coverage"])[:, 0]
     return jnp.where((priority >= jnp.quantile(priority, 1 - fraction)) & (fraction > 0), 1.0, 0.0)
@@ -66,7 +74,8 @@ def irs_effect(ctx: Context, p: Params) -> jnp.ndarray:
     """Share of the full IRS effect in each location and period, (facilities, periods)."""
     # Programmes spray where malaria is worst: warmer places first, by irs_priority_temperature per standardised
     # unit of mean temperature (0: the priority field alone).
-    priority = p.per_facility("irs_priority") + p("irs_priority_temperature") * warmth(ctx)
+    priority = (p.per_facility("irs_priority") + p("irs_priority_temperature") * warmth(ctx)
+                + p("irs_priority_rainfall") * wetness(ctx))
     fraction = p("irs_sprayed_fraction")
     threshold = jnp.quantile(priority, 1 - fraction)
     sprayed = (priority >= threshold) & (fraction > 0)
