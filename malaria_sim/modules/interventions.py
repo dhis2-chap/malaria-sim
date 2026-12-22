@@ -21,9 +21,19 @@
 - **Seasonal malaria chemoprevention (SMC)**, given in a window of months each year (the window may wrap the
   new year) from ``smc_start_year`` (0 means none); it prevents a share ``smc_effect`` of infections in the
   catchment while it lasts, times the location's ``smc_coverage`` when the data has one (SMC is given in some
-  regions only).
+  regions only). Without that covariate it is given in the share ``smc_fraction`` of locations with the highest
+  ``smc_priority`` (spatially smooth, so whole areas get it) plus ``smc_priority_temperature`` times the
+  standardised mean temperature, as for spraying; the default fraction is 1, everywhere.
+
+  SMC is given to children, and surveys examine children, so a survey in an SMC area finds less than the
+  prevalence of all ages suggests. ``smc_child_protection`` is the share by which SMC lowers prevalence in
+  children: the share of their infections prevented (the catchment's share divided by
+  ``smc_child_infection_share``, the part of all infections that children eligible for SMC would have had, and
+  at most 0.95), averaged over the recent past with time constant ``smc_prevalence_memory_days``, since
+  prevalence follows infections with a delay. ``dynamics`` uses it for the under-five prevalences.
 """
 
+import jax
 import jax.numpy as jnp
 
 from ..context import Context
@@ -31,17 +41,32 @@ from ..priors import Params
 
 NAME = "interventions"
 INPUTS: tuple[str, ...] = ()
-OUTPUTS = ("biting_multiplier", "mosquito_mortality_multiplier", "infection_protection", "irs_effect", "itn_coverage")
+OUTPUTS = ("biting_multiplier", "mosquito_mortality_multiplier", "infection_protection", "irs_effect", "itn_coverage",
+           "smc_child_protection")
+
+
+def warmth(ctx: Context) -> jnp.ndarray:
+    """Each location's mean temperature, standardised over the locations."""
+    temperature = jnp.asarray(ctx.data["mean_temperature"]).mean(axis=1)
+    return (temperature - temperature.mean()) / jnp.maximum(temperature.std(), 1e-6)
+
+
+def smc_where(ctx: Context, p: Params) -> jnp.ndarray:
+    """The share of people SMC is given to in each location, (facilities,): the ``smc_coverage`` covariate, or 1
+    in the ``smc_fraction`` of locations with the highest priority and 0 elsewhere."""
+    fraction = p("smc_fraction")
+    # Drawn even when the covariate decides, so that a world is the same with and without the covariate.
+    priority = p.per_facility("smc_priority") + p("smc_priority_temperature") * warmth(ctx)
+    if "smc_coverage" in ctx.data:
+        return jnp.asarray(ctx.data["smc_coverage"])[:, 0]
+    return jnp.where((priority >= jnp.quantile(priority, 1 - fraction)) & (fraction > 0), 1.0, 0.0)
 
 
 def irs_effect(ctx: Context, p: Params) -> jnp.ndarray:
     """Share of the full IRS effect in each location and period, (facilities, periods)."""
-    priority = p.per_facility("irs_priority")
     # Programmes spray where malaria is worst: warmer places first, by irs_priority_temperature per standardised
     # unit of mean temperature (0: the priority field alone).
-    temperature = jnp.asarray(ctx.data["mean_temperature"]).mean(axis=1)
-    warmth = (temperature - temperature.mean()) / jnp.maximum(temperature.std(), 1e-6)
-    priority = priority + p("irs_priority_temperature") * warmth
+    priority = p.per_facility("irs_priority") + p("irs_priority_temperature") * warmth(ctx)
     fraction = p("irs_sprayed_fraction")
     threshold = jnp.quantile(priority, 1 - fraction)
     sprayed = (priority >= threshold) & (fraction > 0)
@@ -86,15 +111,24 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     )
     start = p("smc_start_year")
     active = in_window & (start > 0) & (jnp.asarray(ctx.years)[None, :] >= start)
-    protection = jnp.where(active, p("smc_effect"), 0.0)
-    if "smc_coverage" in ctx.data:  # SMC only where it is given (a share of people per location)
-        protection = protection * jnp.asarray(ctx.data["smc_coverage"])[:, :1]
+    protection = jnp.where(active, p("smc_effect"), 0.0) * smc_where(ctx, p)[:, None]  # only where it is given
+    protection = jnp.broadcast_to(protection, shape)
+    child_now = jnp.minimum(protection / p("smc_child_infection_share"), 0.95)
+    keep = jnp.exp(-jnp.asarray(ctx.days, dtype=float) / p("smc_prevalence_memory_days"))
+
+    def remember(previous, now):
+        value = now[1] * previous + (1 - now[1]) * now[0]
+        return value, value
+
+    last_child, child = jax.lax.scan(remember, state["smc_child_protection"] if state else jnp.zeros(shape[0]),
+                                     (child_now.T, keep))
 
     outputs = {
         "biting_multiplier": jnp.broadcast_to(biting, shape),
         "mosquito_mortality_multiplier": jnp.broadcast_to(mortality, shape),
-        "infection_protection": jnp.broadcast_to(protection, shape),
+        "infection_protection": protection,
+        "smc_child_protection": child.T,
         "irs_effect": jnp.broadcast_to(irs, shape),
         "itn_coverage": jnp.broadcast_to(coverage, shape),  # effective net coverage, for forecasters to see
     }
-    return outputs, {}
+    return outputs, {"smc_child_protection": last_child}

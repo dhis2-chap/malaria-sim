@@ -54,7 +54,10 @@ survey points), both for all ages at the end of the period:
   in the blood for weeks after cure. They are held in ``H``, which is a count beside the compartments, not one
   of them.
 
-Surveys examine children, so restate these in the survey's ages with ``malaria_sim.age`` before comparing.
+Household surveys examine children under five, so each has an under-five version, ``prevalence_microscopy_u5``
+and ``prevalence_rdt_u5``: the all-age value restated for ages 0 to 4 (``malaria_sim.age``, Smith et al. 2007),
+lowered by ``smc_child_protection`` where children get seasonal chemoprevention (see ``interventions``). For
+other ages (the Malaria Atlas Project's 2 to 10) restate the all-age outputs with ``age.convert_prevalence``.
 
 Before the first period the model runs ``burn_in_years`` of the first year's climate without interventions,
 so it starts near its seasonal equilibrium. A continued simulation starts from the checkpoint's state instead.
@@ -65,6 +68,7 @@ import jax.numpy as jnp
 import numpyro
 import numpyro.distributions as dist
 
+from ..age import under_five
 from ..context import Context
 from ..priors import WORLD, Params
 
@@ -81,8 +85,10 @@ INPUTS = (
     "biting_multiplier",
     "mosquito_mortality_multiplier",
     "infection_protection",
+    "smc_child_protection",
 )
-OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt")
+OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt",
+           "prevalence_microscopy_u5", "prevalence_rdt_u5")
 COMPARTMENTS = ("L", "Sv", "E1", "E2", "E3", "Iv", "S", "ES", "ER", "C", "T", "A", "R", "H")
 EIP_STAGES = 3
 
@@ -349,7 +355,10 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
 
     final, out = simulate_periods(start, xs, k, steps)
     population = jnp.asarray(ctx.data["population"])
+    children = 1 - jnp.asarray(inputs["smc_child_protection"])
     outputs = {
+        "prevalence_microscopy_u5": under_five(out["prevalence_microscopy"].T) * children,
+        "prevalence_rdt_u5": under_five(out["prevalence_rdt"].T) * children,
         "incidence": out["treated"].T * population,
         "clinical_incidence": out["clinical"].T * population,
         "prevalence": out["prevalence"].T,

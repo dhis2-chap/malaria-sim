@@ -49,3 +49,14 @@ def convert_prevalence(prevalence, age_in=(0, 85), age_out=(2, 10)) -> np.ndarra
     at_in, at_out = _over_ages(p_prime, *age_in), _over_ages(p_prime, *age_out)
     fitted = np.interp(values.ravel(), at_in, p_prime)  # at_in rises with p_prime, so this inverts it
     return np.where(np.isfinite(values), np.interp(fitted, p_prime, at_out).reshape(values.shape), np.nan)
+
+
+_GRID = np.linspace(0.0, 1.0, 2001)
+_UNDER_FIVE = convert_prevalence(_GRID, age_out=(0, 5))
+
+
+def under_five(prevalence):
+    """An all-age prevalence restated for children under five, on JAX arrays (a lookup in ``convert_prevalence``)."""
+    import jax.numpy as jnp
+
+    return jnp.interp(prevalence, jnp.asarray(_GRID), jnp.asarray(_UNDER_FIVE))

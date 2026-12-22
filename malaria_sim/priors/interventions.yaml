@@ -24,3 +24,10 @@ smc_start_year: 0                 # first year of seasonal chemoprevention; 0 me
 smc_first_month: 7
 smc_last_month: 10                # may be before the first month to wrap the new year
 smc_effect: 0.3                   # share of infections prevented while SMC lasts
+smc_fraction: 1.0                 # share of locations given SMC, those with the highest priority (without a
+smc_priority_temperature: 0.0     # smc_coverage covariate); weight of warmth in the priority
+smc_priority:                     # which locations get SMC; only the ranking matters
+  value: 0.0
+  facility: {sd: 1.0, scale: identity, spatial_fraction: 0.8, range_km: 50.0}
+smc_child_infection_share: 0.4    # part of all infections that children eligible for SMC would have had
+smc_prevalence_memory_days: 60.0  # how long prevalence in children takes to follow the infections prevented

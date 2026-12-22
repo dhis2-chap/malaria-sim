@@ -232,3 +232,14 @@ def test_superinfection_gives_more_cases_for_the_same_prevalence():
         return float(simulated["clinical_incidence"].sum() / simulated["prevalence"].sum())
 
     assert cases_per_infected(1.0) > 1.1 * cases_per_infected(0.0)
+
+
+def test_smc_is_given_in_a_share_of_cells_and_lowers_prevalence_in_children():
+    options = {"smc_start_year": 2000, "smc_first_month": 1, "smc_last_month": 12, "smc_effect": 0.3}
+    everywhere, _ = grid.run(covariates(days=365), priors(**options), seed=1, variables="all")
+    some, _ = grid.run(covariates(days=365), priors(smc_fraction=0.3, **options), seed=1, variables="all")
+    given = some["infection_protection"].values[-1, 1:, 1:-1] > 0
+    assert 0.15 < given.mean() < 0.45 and (everywhere["infection_protection"].values[-1, 1:, 1:-1] > 0).all()
+    ratio = (some["prevalence_microscopy_u5"] / some["prevalence_microscopy"]).values[-1, 1:, 1:-1]
+    assert ratio[given].max() < 0.6 * ratio[~given].min()  # 0.3 / 0.4 of children's infections prevented
+    np.testing.assert_allclose(ratio[~given], 1.1, atol=0.05)  # under-fives read a little above all ages
