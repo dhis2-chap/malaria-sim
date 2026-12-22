@@ -32,9 +32,29 @@ immunity: when infected again (through ``ER``) they become clinical only with pr
 ``clinical_probability_immune``. Immunity wanes back to ``S``. People are born susceptible and die at a constant
 rate. Infectiousness to mosquitoes differs by state (``infectiousness_*``).
 
+People who carry an asymptomatic infection can be infected again (**superinfection**): at ``superinfection``
+times the force of infection, and with probability ``clinical_probability_immune``, they get a new clinical
+episode, which is treated or not like any other. With ``superinfection`` 0 (the default) a carrier cannot fall
+ill until the infection has cleared, which gives too few cases for a given prevalence wherever carriage is
+common.
+
 Outputs per period: ``incidence``, the clinical cases that come to the facility for treatment (the cases a
 facility can report); ``clinical_incidence``, all clinical cases; ``prevalence``, the share infected at the end
 of the period; and ``eir``, infectious bites per person in the period.
+
+**What a survey would find.** ``prevalence`` counts every infection the model carries, which no field test
+does. Two more outputs are made for comparison with household surveys (DHS, MIS, the Malaria Atlas Project's
+survey points), both for all ages at the end of the period:
+
+- ``prevalence_microscopy``: clinical and treated infections, and the share
+  ``microscopy_detectable_asymptomatic`` of asymptomatic ones (many are too thin for a blood slide; Okell et al.
+  2012, Nat Commun 3:1237, find microscopy sees about half of what PCR does, less where transmission is low);
+- ``prevalence_rdt``: the same with ``rdt_detectable_asymptomatic``, plus people treated in the last
+  ``rdt_positive_days_after_treatment`` days on average, since the HRP2 antigen that rapid tests detect stays
+  in the blood for weeks after cure. They are held in ``H``, which is a count beside the compartments, not one
+  of them.
+
+Surveys examine children, so restate these in the survey's ages with ``malaria_sim.age`` before comparing.
 
 Before the first period the model runs ``burn_in_years`` of the first year's climate without interventions,
 so it starts near its seasonal equilibrium. A continued simulation starts from the checkpoint's state instead.
@@ -62,8 +82,8 @@ INPUTS = (
     "mosquito_mortality_multiplier",
     "infection_protection",
 )
-OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir")
-COMPARTMENTS = ("L", "Sv", "E1", "E2", "E3", "Iv", "S", "ES", "ER", "C", "T", "A", "R")
+OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt")
+COMPARTMENTS = ("L", "Sv", "E1", "E2", "E3", "Iv", "S", "ES", "ER", "C", "T", "A", "R", "H")
 EIP_STAGES = 3
 
 
@@ -187,12 +207,13 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     er = _split(s["ER"], {"on": k["liver"], "die": mu_h}, h)
     c = _split(s["C"], {"on": k["recover_c"], "die": mu_h}, h)
     t = _split(s["T"], {"on": k["recover_t"], "die": mu_h}, h)
-    a = _split(s["A"], {"on": k["recover_a"], "die": mu_h}, h)
+    a = _split(s["A"], {"on": k["recover_a"], "ill": k["superinfection"] * lam_h * k["clinical_immune"], "die": mu_h}, h)
     r = _split(s["R"], {"wane": k["waning"], "infected": lam_h, "die": mu_h}, h)
-    clinical = es["on"] * k["clinical_naive"] + er["on"] * k["clinical_immune"]
+    first_clinical = es["on"] * k["clinical_naive"] + er["on"] * k["clinical_immune"]
+    asymptomatic = es["on"] + er["on"] - first_clinical
+    clinical = first_clinical + a["ill"]  # with the episodes of carriers infected again
     treated = clinical * k["treatment"]
     untreated = clinical - treated
-    asymptomatic = es["on"] + er["on"] - clinical
     deaths = sh["die"] + es["die"] + er["die"] + c["die"] + t["die"] + a["die"] + r["die"]
 
     new = {
@@ -207,8 +228,11 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
         "ER": s["ER"] - er["on"] - er["die"] + r["infected"],
         "C": s["C"] - c["on"] - c["die"] + untreated,
         "T": s["T"] - t["on"] - t["die"] + treated,
-        "A": s["A"] - a["on"] - a["die"] + asymptomatic + c["on"],
+        "A": s["A"] - a["on"] - a["ill"] - a["die"] + asymptomatic + c["on"],
         "R": s["R"] - r["wane"] - r["infected"] - r["die"] + t["on"] + a["on"],
+        # Cured but still positive by rapid test. Counted beside the compartments (these people are in R, or
+        # wherever they went since), so it is left out of the population balance.
+        "H": s["H"] - _leave(s["H"], k["rdt_clear"] + mu_h, h) + t["on"],
     }
     flows = {"treated": treated, "clinical": clinical, "bites": bite * s["Iv"] * h}
     return new, flows
@@ -227,7 +251,10 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
 
         zeros = jnp.zeros_like(s["S"])
         s, acc = jax.lax.fori_loop(0, steps, body, (s, {"treated": zeros, "clinical": zeros, "bites": zeros}))
-        return s, {**acc, "prevalence": s["C"] + s["T"] + s["A"]}
+        patent = s["C"] + s["T"]
+        return s, {**acc, "prevalence": patent + s["A"],
+                   "prevalence_microscopy": patent + k["microscopy_a"] * s["A"],
+                   "prevalence_rdt": jnp.minimum(patent + k["rdt_a"] * s["A"] + s["H"], 1.0)}
 
     return jax.lax.scan(period, state, xs)
 
@@ -253,6 +280,10 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "inf_c": p.per_facility("infectiousness_clinical"),
         "inf_t": p.per_facility("infectiousness_treated"),
         "inf_a": p.per_facility("infectiousness_asymptomatic"),
+        "superinfection": p.per_facility("superinfection"),
+        "microscopy_a": p.per_facility("microscopy_detectable_asymptomatic"),
+        "rdt_a": p.per_facility("rdt_detectable_asymptomatic"),
+        "rdt_clear": 1 / p.per_facility("rdt_positive_days_after_treatment"),
         "imported": p.per_facility("imported_per_1000_per_year") / 1000 / 365.25,
         "death": 1 / (365.25 * p.per_facility("life_expectancy_years")),
         "mobility": p.per_facility("mobility"),
@@ -305,7 +336,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
 
     steps = ctx.steps_per_period
     if state:
-        start = {name: state[name] for name in COMPARTMENTS}
+        start = {name: state[name] if name in state else jnp.zeros(n) for name in COMPARTMENTS}  # H is newer
     else:
         # The first year again and again, looped rather than tiled so a daily grid of many cells fits in memory.
         year = ctx.first_year
@@ -322,6 +353,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "incidence": out["treated"].T * population,
         "clinical_incidence": out["clinical"].T * population,
         "prevalence": out["prevalence"].T,
+        "prevalence_microscopy": out["prevalence_microscopy"].T,
+        "prevalence_rdt": out["prevalence_rdt"].T,
         "eir": out["bites"].T,
     }
     return outputs, {**final, "noise": last_noise}

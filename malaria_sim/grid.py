@@ -14,6 +14,8 @@ There is no reporting: the outputs are the true daily state of each cell, as (ti
   all ages and every infection the model carries, so it is not directly the PfPR(2-10) of survey maps such as
   the Malaria Atlas Project: those count children 2-10 by microscopy or RDT and need standardising between age
   ranges (Smith et al. 2007, Malar J 6:131). Expect the model's number to be the lower of the two;
+- ``prevalence_microscopy``, ``prevalence_rdt``: the share a blood slide or a rapid test would find positive
+  (all ages; see ``modules.dynamics``), for comparison with surveys after ``age.convert_prevalence``;
 - ``incidence``: clinical cases treated that day (people), ``clinical_incidence``: all clinical cases;
 - ``eir``: infectious bites per person that day;
 
@@ -47,7 +49,7 @@ from .modules import climate, dynamics, interventions
 from .space import Grid
 
 GRID_PIPELINE = (climate, interventions, dynamics)
-OUTPUTS = ("prevalence", "incidence", "clinical_incidence", "eir")
+OUTPUTS = ("prevalence", "incidence", "clinical_incidence", "eir", "prevalence_microscopy", "prevalence_rdt")
 # Optional covariates constant in time.
 STATIC = ("urban_share", "periurban_share", "habitat_multiplier", "smc_coverage", "itn_coverage",
           "irs_coverage") + dynamics.HABITAT_COVARIATES

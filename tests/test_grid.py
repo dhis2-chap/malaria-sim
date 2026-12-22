@@ -214,3 +214,21 @@ def test_national_travel_range_lowers_transmission_far_from_the_source():
         return np.nan_to_num(sim["eir"].values).mean(axis=0)[:, 21:].mean()
 
     assert eir(40.0) < 0.5 * eir(0.0)
+
+
+def test_survey_prevalences_are_what_tests_would_find():
+    simulated, _ = grid.run(covariates(), priors(), seed=1)
+    everything, slide, rapid = (simulated[name].values[:, 1:, 1:-1]
+                                for name in ("prevalence", "prevalence_microscopy", "prevalence_rdt"))
+    assert (slide <= everything + 1e-6).all() and (slide < everything).any()  # a slide misses thin infections
+    assert (rapid >= slide - 1e-6).all() and (rapid <= 1).all()  # a rapid test finds more, and the newly cured
+    all_found, _ = grid.run(covariates(), priors(microscopy_detectable_asymptomatic=1.0), seed=1)
+    np.testing.assert_allclose(all_found["prevalence_microscopy"].values[:, 1:, 1:-1], everything, atol=1e-6)
+
+
+def test_superinfection_gives_more_cases_for_the_same_prevalence():
+    def cases_per_infected(superinfection):
+        simulated, _ = grid.run(covariates(), priors(superinfection=superinfection), seed=1)
+        return float(simulated["clinical_incidence"].sum() / simulated["prevalence"].sum())
+
+    assert cases_per_infected(1.0) > 1.1 * cases_per_infected(0.0)

@@ -273,7 +273,7 @@ def test_a_module_can_be_swapped(monthly):
         def run(ctx, p, inputs, state):
             shape = (ctx.n_facilities, ctx.n_periods)
             ones = jnp.ones(shape)
-            return {"incidence": 1000 * ones, "clinical_incidence": ones, "prevalence": ones, "eir": ones}, {}
+            return {**{name: ones for name in dynamics.OUTPUTS}, "incidence": 1000 * ones}, {}
 
     pipeline = tuple(ConstantDynamics if m is dynamics else m for m in DEFAULT_PIPELINE)
     out, _ = simulate_with(df, coords, {"stockout_rate": 0.0, "outlier_rate": 0.0, "dispersion": 1e6,
