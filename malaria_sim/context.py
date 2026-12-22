@@ -6,7 +6,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from .space import distance_km
+from .space import Grid, distance_km, spatial_normal
 
 
 def period_start(period: str) -> date:
@@ -34,7 +34,9 @@ def periods_per_year(period: str) -> float:
     return 365.25 / 7 if "/" in period or "-W" in period else 12.0
 
 
-COVARIATES = ("rainfall", "mean_temperature", "population", "incidence_shape")
+COVARIATES = ("rainfall", "mean_temperature", "population", "incidence_shape", "urban_share", "periurban_share",
+              "habitat_multiplier", "smc_coverage", "itn_coverage", "irs_coverage",
+              "gambiae", "arabiensis", "funestus", "melas")
 
 
 @dataclass
@@ -43,7 +45,9 @@ class Context:
 
     ``data`` holds the covariates as arrays of shape (facilities, periods). ``period_offset`` counts the periods
     simulated before the first one here, so a simulation continued from a checkpoint keeps its clock.
-    ``parents`` names each facility's parent (district), for modules that group facilities.
+    ``parents`` names each facility's parent (district), for modules that group facilities. ``grid`` places the
+    facilities on a regular grid (``space.Grid``), when they are its cells: spatial variation and travel are then
+    computed on the grid instead of from the distances between facilities.
     """
 
     locations: list[str]
@@ -52,6 +56,7 @@ class Context:
     data: dict[str, np.ndarray]
     period_offset: int = 0
     parents: list[str] | None = None
+    grid: Grid | None = None
 
     @classmethod
     def from_frame(cls, df: pd.DataFrame, coords: dict[str, tuple[float, float]] | None, period_offset: int = 0,
@@ -144,3 +149,14 @@ class Context:
 
     def distances(self) -> np.ndarray:
         return distance_km(self.coords)
+
+    @property
+    def n_spatial_white(self) -> int:
+        """Number of standard normals ``spatial_field`` takes."""
+        return self.grid.n_white if self.grid is not None else self.n_facilities
+
+    def spatial_field(self, range_km, white_noise):
+        """A smooth unit-variance field over the facilities, squared-exponential with length scale ``range_km``."""
+        if self.grid is not None:
+            return self.grid.field(range_km, white_noise)
+        return spatial_normal(self.distances(), range_km, white_noise)

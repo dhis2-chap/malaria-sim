@@ -12,6 +12,15 @@ dependencies = [
     "pyyaml",
 ]
 
+[project.optional-dependencies]
+grid = [
+    "h5netcdf>=1.9.0",
+    "h5py>=3.16.0",
+    "icechunk>=1.1.21",
+    "xarray>=2026.9.0",
+    "zarr>=3.1.6",
+]
+
 [dependency-groups]
 dev = [
     "matplotlib>=3.11.2",

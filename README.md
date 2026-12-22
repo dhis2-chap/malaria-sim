@@ -70,7 +70,7 @@ The modules in `malaria_sim/modules/` run in this order. Each has its own prior 
 |---|---|---|
 | `climate` | temperature, rainfall → mosquito and parasite parameters, larval `habitat` | Thermal performance curves for biting, egg laying, larval survival and development, parasite development, vector competence and adult survival; rainfall fills a draining pool of standing water that sets the larval habitat |
 | `interventions` | calendar → multipliers on biting, mosquito mortality and infection, `irs_effect` | Bed net campaigns with decaying coverage; indoor residual spraying rolled out to the highest-priority locations, in rounds with decaying insecticide, and withdrawn; seasonal malaria chemoprevention |
-| `dynamics` | the above, population → `incidence`, `clinical_incidence`, `prevalence`, `eir` | Larvae with density dependence; adult mosquitoes susceptible, incubating (three stages) and infectious; people susceptible, in the liver stage, clinical (treated or not), asymptomatic and clinically immune, with waning immunity, imported infections, births and deaths; autocorrelated noise on the larval habitat, partly shared by all facilities (`habitat_noise_shared`) |
+| `dynamics` | the above, population → `incidence`, `clinical_incidence`, `prevalence`, `eir` | Larvae with density dependence; adult mosquitoes susceptible, incubating (three stages) and infectious; people susceptible, in the liver stage, clinical (treated or not), asymptomatic and clinically immune, with waning immunity, imported infections, births and deaths; autocorrelated noise on the larval habitat, partly shared between places (`habitat_noise_shared`, smooth over `habitat_noise_range_km`) |
 | `reporting` | incidence → `expected_reported`, `is_reported` | Case confirmation and its trend, test-kit stockouts, completeness, reporting outages, facilities that start late and facilities that close |
 | `noise` | expected reported → `cases` | Negative binomial counts and data-entry outliers |
 
@@ -228,6 +228,126 @@ The `climate` and `dynamics` modules run on the cells. Symptomatic cases are sum
 and the `reporting` and `noise` modules apply there. The arrays are by org unit and period, plus
 `cell_incidence` by cell and day. `Context` accepts daily periods for this (`YYYY-MM-DD`, one step a day).
 `tests/test_dengue_grid.py` checks that cell cases sum to the org units' cases.
+
+## Daily gridded malaria (`malaria_sim/grid.py`)
+
+`malaria_sim.grid` simulates transmission in every populated cell of a raster, one step a day, from daily
+gridded rainfall and temperature and a population raster. It gives the true daily `prevalence` (share infected),
+`incidence` (treated clinical cases), `clinical_incidence` and `eir` of each cell as (time, y, x) rasters, with
+no reporting. Install the optional dependencies (xarray, Icechunk, Zarr, h5netcdf) with `--extra grid`:
+
+```console
+uv run --extra grid python scripts/simulate_grid.py output/grid/world_1.nc \
+    --rainfall chirps3_precipitation_daily.icechunk \
+    --temperature era5land_temperature_mean_daily_cds.icechunk \
+    --population SEN_2024_1km.nc --seed 1
+uv run --extra grid --group dev python scripts/plot_grid.py output/grid/world_1.nc output/grid/world_1.png
+```
+
+This writes the rasters (`.nc`, or `.zarr`), a checkpoint to continue the same world (`.npz`, passed back with
+`--checkpoint` and covariates that start the next day) and the priors used (`.yaml`). `--set NAME=VALUE` and
+`--priors FILE` change the priors as elsewhere; `--bbox` crops; `--all` also writes the climate and intervention
+arrays.
+
+`malaria_sim/rasters.py` reads Icechunk repositories, Zarr stores and netCDF files and puts them on one grid,
+that of the rainfall by default (`--grid temperature` for the coarser one): coarser sources are interpolated
+bilinearly (after filling the sea from the nearest land cells), finer ones averaged, and population summed into
+the cells. Cells with fewer than `--min-population` people, or outside the rainfall data, are not simulated.
+
+Each cell is a location of the usual pipeline (`climate`, `interventions`, `dynamics`). A parameter that varies
+between locations varies between cells; its spatially smooth part is drawn on the grid by FFT (`space.Grid`),
+as is travel between cells (`mobility`), so ten thousand cells need no distance matrix. `grid_priors.yaml` makes
+the variation between cells spatially smooth only: the facility defaults give every location its own independent
+deviation, which speckles a map of adjacent cells. Senegal at 0.05 degrees (6,571 populated cells, 2022-2026)
+takes about 15 seconds and 2.3 GB.
+
+**Towns and cities.** `rasters.load` classifies the 1 km population pixels by the GHSL Degree of Urbanisation
+rules (urban centres: contiguous pixels of at least 1,500 people per km2 holding at least 50,000 people; urban
+clusters: at least 300 per km2 and 5,000 people; the method of the GHS-SMOD layer, applied to the population
+raster itself, so no other data is needed) and gives each cell the share of its people in each. In `dynamics`,
+larval habitat per person is then the mean over the cell's people of 1 (rural), `periurban_habitat_factor` and
+`urban_habitat_factor`. On the grid these default to 0.3 and 0.1: urban EIR in Africa is roughly a tenth of
+rural (Hay et al. 2005; Kabaria et al. 2016). They stay 1 for facilities, whose catchments have no urban share.
+Regional case data cannot tell them apart from the region multipliers, so `calibrate_grid.py` holds them fixed.
+For Senegal the classification puts 45% of people in urban centres and 21% in other urban clusters.
+
+**Travel, chemoprevention and water.** Besides travel to nearby cells (`mobility`), a share `national_travel` of
+exposure is the population-weighted force of infection of the whole area (long trips), so places without local
+transmission get cases when and where transmission elsewhere is high. Seasonal malaria chemoprevention applies
+where the static covariate `smc_coverage` says it is given. Rain-fed habitat can follow two pools of water, a
+fast one (`water_memory_days`, puddles) and a slow one (`slow_water_share`, `slow_water_memory_days`: flood
+plains, river margins, irrigated fields).
+
+**Calibration.** `scripts/calibrate_grid.py` fits the simulator to reported cases by region (a Chap CSV and its
+GeoJSON). A habitat multiplier per region sets each region's level (cases per 1,000 a year): it stands for what
+the covariates miss, so it holds for the period and places fitted. Global parameters (the rain-to-habitat
+settings, imports, long-distance travel, immunity and, with `--smc-regions`, the effect of SMC) are fitted to
+what the multipliers cannot absorb: each region's seasonal pattern, its good and bad years, the floor where
+there is no local transmission, and how many clinical cases high transmission gives. For each point of the
+global parameters the multipliers are refitted to convergence; the search is a Latin hypercube and Nelder-Mead
+on the coarser temperature grid, with one seed and no spread between cells, and the multipliers are refitted on
+the simulation grid at the end. Urban factors cannot be told from the multipliers with regional data, so they
+are fixed (0.1 and 0.3, from the literature on urban malaria). It writes a priors file and the static
+covariates to simulate with:
+
+```console
+uv run --extra grid --group dev python scripts/calibrate_grid.py output/grid_calibration \
+    --rainfall ... --temperature ... --population ... \
+    --cases chap_SEN_admin1_monthly.csv --regions chap_SEN_admin1_monthly.geojson --years 2022 2024 \
+    --smc-regions Kédougou Kolda Tambacounda Sédhiou --set smc_start_year=2000 smc_first_month=8 smc_last_month=11
+uv run --extra grid python scripts/simulate_grid.py output/grid/senegal.nc --rainfall ... --temperature ... \
+    --population ... --priors output/grid_calibration/priors.yaml \
+    --static habitat_multiplier=output/grid_calibration/habitat_multiplier.nc \
+             smc_coverage=output/grid_calibration/smc_coverage.nc
+uv run --extra grid --group dev python scripts/validate_grid.py output/grid/senegal.nc \
+    --cases chap_SEN_admin1_monthly.csv --regions chap_SEN_admin1_monthly.geojson --fitted 2022 2024 \
+    --out output/grid/validation
+```
+
+`validate_grid.py` compares the simulation with the reported cases by region and month, in the fitted years and
+after them, and plots them. Simulating with the calibrated file reproduces each region's fitted level, because
+`--within-region-sd` defaults to 0. Raising it gives a different world for each seed, but near the threshold of
+transmission cases respond steeply to habitat, so a region's level can then move several fold between seeds.
+
+**Viewing it on a map (`scripts/export_ogs.py`).** An [Open Geo Service](https://github.com/dhis2/open-climate-service)
+instance can serve the simulation beside the climate data it was driven by, and show it on its own map page. The
+script writes the instance's two halves and adds no plugin code: one NetCDF a month under
+`<instance>/cache/<variable>/`, in the layout its `CachedDailyPlugin` already reads, and a dataset template in
+`<instance>/plugins/rasters/`. Prevalence is written as a percentage.
+
+```console
+uv run --extra grid --group dev python scripts/export_ogs.py output/grid/senegal.nc ~/path/to/ogs-instance
+curl -s -X POST localhost:9000/ingestions -H 'content-type: application/json' -H 'Prefer: respond-async' \
+    -d '{"dataset_id": "malaria_prevalence_simulated", "start": "2022-01-01", "end": "2026-09-30"}'
+```
+
+The instance picks the template up on reload; the ingestion then builds the GeoZarr store and publishes it, and
+the dataset appears on `/map` and in `/stac`. `--variable` exports something else (`incidence`, `eir`), and
+`--dataset-id` names the data source. Because the service's render definition rescales linearly, the template's
+`display.range` is set to the 90th percentile rather than the maximum: prevalence is skewed, and scaling to the
+maximum leaves most of the map blank.
+
+**What the grid model does not have.** Worth knowing before trusting a number:
+
+- **No age structure.** Everyone has the same immunity and the same chance of a clinical episode, so
+  `prevalence` is an all-age parasite prevalence, not the PfPR(2-10) of survey maps, and the age pattern of
+  cases is absent.
+- **A cell is one well-mixed population.** Transmission inside a 5 km cell is homogeneous, while real
+  transmission is patchy at the scale of a compound; this makes the model too sharp around the threshold where
+  transmission dies out, and sensitive to the spread between cells.
+- **Interventions are not driven by data.** Nets, spraying and chemoprevention follow the calendar in
+  `interventions` and the static `smc_coverage`; a campaign that actually happened must be set by hand. Changes
+  over time that no covariate explains, such as a region's decline after a campaign, are therefore missed.
+- **The region multipliers are a fitted residual.** They absorb everything the covariates miss and are not
+  transferable: a multiplier fitted for 2022-2024 says nothing about another period, and nothing about the
+  cells inside a region, which all share it.
+- **The urban effect comes out stronger than it was set.** With `urban_habitat_factor` 0.1 (a tenth of the
+  rural EIR), Senegal's urban centres simulate about 0.1% prevalence against 3.3% rural, a far wider gap than
+  the three- to fivefold one surveys report, because transmission there sits near the threshold where it dies
+  out. Check this before using the model's urban numbers.
+- **One vector, one parasite.** No species mix, no insecticide or drug resistance, no P. vivax.
+- **Thermal curves are approximate.** The constants in `priors/climate.yaml` must be checked against the
+  published fits before research use, and `heat_tolerance` is a crude stand-in for species and microclimate.
 
 ## Web app
 

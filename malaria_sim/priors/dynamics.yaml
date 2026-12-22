@@ -2,6 +2,17 @@
 larval_capacity:                  # larval carrying capacity per person at full habitat: sets transmission intensity
   value: 0.15                     # about 20 infectious bites per person a year under the default climate; below
   facility: {sd: 0.8, scale: log, spatial_fraction: 0.6, range_km: 75.0}  # about 0.05 transmission dies out
+urban_habitat_factor: 1.0         # larval habitat per person in urban centres relative to the countryside;
+periurban_habitat_factor: 1.0     # and in smaller urban clusters. Used only with urban shares in the data (grid)
+
+# Larval habitat from gridded covariates: the change in log carrying capacity per standardised unit of each
+# (dynamics.HABITAT_COVARIATES). A coefficient does nothing unless the data carries a covariate of that name, so
+# these stay 0 for a dataset that has none. They replace a fitted per-region multiplier: one global coefficient
+# each, so the habitat they give is a prediction everywhere rather than a free number per region.
+habitat_gambiae: 0.0              # An. gambiae s.s. suitability (MAP); the efficient vector, expected positive
+habitat_arabiensis: 0.0           # An. arabiensis, the drier-savanna sibling species
+habitat_funestus: 0.0             # An. funestus group, which breeds in permanent water and bites late
+habitat_melas: 0.0                # An. melas, the brackish-water species of mangrove and tidal creeks
 mosquito_to_human: 0.3            # probability an infectious bite infects a person
 liver_stage_days: 12.0
 clinical_probability_naive: 0.8   # chance an infection of a non-immune person is clinical
@@ -22,8 +33,12 @@ imported_per_1000_per_year:       # infections acquired elsewhere
 life_expectancy_years: 60.0
 habitat_noise_sd: 0.3             # sd of the log noise on larval habitat
 habitat_noise_ar: 0.7             # month-to-month autocorrelation of that noise
-habitat_noise_shared: 0.0         # share of that noise common to all facilities (regional weather)
+habitat_noise_shared: 0.0         # share of that noise shared between places (weather anomalies span an area)
+habitat_noise_range_km: 0.0       # length scale of the shared part; 0 means one value for everywhere
+habitat_noise_modes: 6            # number of smooth fields the shared part is made of, when range_km > 0
 habitat_trend: 0.0                # yearly change of larval habitat on the log scale (development, land use)
 mobility: 0.0                     # share of exposure that happens at nearby facilities (travel)
 mobility_range_km: 20.0           # distance scale of that travel
+national_travel: 0.0              # share of exposure on long trips, to the population weighted by distance
+national_travel_range_km: 0.0     # distance scale of those trips; 0 means no decay, the whole area pooled
 burn_in_years: 8                  # years of the first year's climate run before the first period

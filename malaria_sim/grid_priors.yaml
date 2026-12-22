@@ -1,0 +1,23 @@
+# Defaults for the daily grid (malaria_sim.grid), on top of malaria_sim/priors/. Facility priors give every
+# location its own independent deviation, right for the catchments of different facilities but not for adjacent
+# grid cells a few km apart, where it makes a speckled map. On the grid, variation between cells is spatially
+# smooth only.
+dynamics:
+  # Towns and cities have less larval habitat per person than the countryside, and better housing: urban EIR in
+  # Africa is roughly a tenth of rural (Hay et al. 2005, Nat Rev Microbiol 3:81-90; Kabaria et al. 2016,
+  # Malar J 16:49). The facility defaults are 1 (no effect), because a facility catchment has no urban share.
+  urban_habitat_factor: 0.1
+  periurban_habitat_factor: 0.3
+  larval_capacity:
+    value: 0.15
+    facility: {sd: 0.8, scale: log, spatial_fraction: 1.0, range_km: 40.0}
+  treatment_seeking:
+    value: 0.6
+    facility: {sd: 0.6, scale: logit, spatial_fraction: 1.0, range_km: 50.0}
+  imported_per_1000_per_year:
+    value: 2.0
+    facility: {sd: 1.0, scale: log, spatial_fraction: 1.0, range_km: 50.0}
+interventions:
+  itn_coverage:
+    value: 0.6
+    facility: {sd: 0.5, scale: logit, spatial_fraction: 1.0, range_km: 100.0}

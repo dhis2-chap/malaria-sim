@@ -26,7 +26,6 @@ import numpyro.distributions as dist
 from jax.scipy.special import expit, logit
 
 from .context import Context
-from .space import spatial_normal
 
 WORLD = {"world": True}
 
@@ -118,8 +117,8 @@ class Params:
         deviation = jnp.sqrt(1 - spatial_fraction) * own
         if not (isinstance(spatial_fraction, (int, float)) and spatial_fraction == 0):
             range_km = sample_spec(facility.get("range_km", 75.0), f"{name}.range_km")
-            with numpyro.plate(f"{name}.facilities_spatial", n):
+            with numpyro.plate(f"{name}.facilities_spatial", self._ctx.n_spatial_white):
                 white = numpyro.sample(f"{name}.spatial", dist.Normal(0, 1), infer=WORLD)
-            deviation = deviation + jnp.sqrt(spatial_fraction) * spatial_normal(self._ctx.distances(), range_km, white)
+            deviation = deviation + jnp.sqrt(spatial_fraction) * self._ctx.spatial_field(range_km, white)
         to_scale, from_scale = SCALES[scale]
         return from_scale(to_scale(value) + sd * deviation)[:, None]

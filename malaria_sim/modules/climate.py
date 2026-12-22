@@ -15,11 +15,18 @@ outside (Tmin, Tmax):
 - ``vector_competence`` (probability a bite on an infectious person infects the mosquito), quadratic;
 - ``mosquito_mortality`` (per day), from daily adult survival ``q2 T^2 + q1 T + q0`` (Martens 1997).
 
+``heat_tolerance`` (C) shifts every curve to the right, keeping its shape: the mosquitoes experience the mean
+air temperature minus that much. The fits are for *Anopheles gambiae* in the laboratory, while *An. arabiensis*,
+the main vector of the Sahel, tolerates more heat (Lyons et al. 2014, Parasit Vectors 7:19), and larvae in
+water and adults resting indoors or in shade are cooler than the air on hot days.
+
 The default curve parameters in ``priors/climate.yaml`` are approximate and must be checked against the
 published fits (Mordecai et al. 2013, Table 1 and Appendix S1) before the simulator is used for research.
 
 Rainfall fills a pool of standing water that drains with time constant ``water_memory_days``; the larval
-habitat is a permanent part plus a part that saturates with the pool. Heavy rain also flushes larvae out of
+habitat is a permanent part plus a part that saturates with the pool. A share ``slow_water_share`` of that
+rain-fed part follows instead a slow pool, with time constant ``slow_water_memory_days``: flood plains, river
+margins and irrigated fields that stay wet for weeks or months after the rain, beside puddles that dry in days. Heavy rain also flushes larvae out of
 their habitat (Paaijmans et al. 2007; Kakamega and Uganda studies): in a period whose rain exceeds
 ``flushing_threshold_mm`` a month, the habitat is divided by ``1 + flushing * (rain / threshold - 1)``.
 ``habitat`` is relative (0-1); ``dynamics`` scales it by each facility's carrying capacity.
@@ -72,17 +79,24 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     t = jnp.asarray(ctx.data["mean_temperature"])
 
     def curve(kind, trait):
-        return kind(t, p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax"))
+        return kind(t - p("heat_tolerance"), p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax"))
 
     survival = jnp.clip(p("adult_survival_q2") * t**2 + p("adult_survival_q1") * t + p("adult_survival_q0"), 0.01, 0.99)
 
     days = jnp.asarray(ctx.days)
     rain_per_day = jnp.asarray(ctx.data["rainfall"]) / days[None, :]
-    memory = p("water_memory_days")
-    initial = state["water"] if state else rain_per_day[:, : ctx.first_year].mean(axis=1) * memory
-    pool, last = water_pool(rain_per_day, days, memory, initial)
+    half = p("habitat_half_saturation_mm")
+
+    def filled(memory, key):
+        initial = state[key] if state and key in state else rain_per_day[:, : ctx.first_year].mean(axis=1) * memory
+        pool, last = water_pool(rain_per_day, days, memory, initial)
+        return pool / (pool + half), last
+
+    fast, last = filled(p("water_memory_days"), "water")
+    slow_share = p("slow_water_share")
+    slow, last_slow = filled(p("slow_water_memory_days"), "slow_water")
     permanent = p("permanent_habitat")
-    habitat = permanent + (1 - permanent) * pool / (pool + p("habitat_half_saturation_mm"))
+    habitat = permanent + (1 - permanent) * ((1 - slow_share) * fast + slow_share * slow)
     excess = jnp.maximum(rain_per_day * 30.4 / p("flushing_threshold_mm") - 1, 0)
     habitat = habitat / (1 + p("flushing") * excess)
 
@@ -96,4 +110,4 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "mosquito_mortality": -jnp.log(survival),
         "habitat": habitat,
     }
-    return outputs, {"water": last}
+    return outputs, {"water": last, "slow_water": last_slow}

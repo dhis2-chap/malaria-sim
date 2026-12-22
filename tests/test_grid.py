@@ -1,0 +1,216 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+xr = pytest.importorskip("xarray")
+
+from malaria_sim import config, grid, rasters
+
+
+def covariates(days=400, start="2001-01-01", ny=6, nx=7):
+    time = pd.date_range(start, periods=days, freq="D")
+    t = np.arange(days)[:, None, None]
+    y = 14.0 - 0.05 * np.arange(ny)
+    x = -15.0 + 0.05 * np.arange(nx)
+    rain = np.maximum(0, 8 * np.sin(2 * np.pi * (t - 150) / 365.25)) + np.zeros((1, ny, nx))
+    temperature = 28 + 3 * np.sin(2 * np.pi * (t - 60) / 365.25) + np.zeros((1, ny, nx))
+    rain[:, 0, 0] = np.nan  # sea
+    population = np.full((ny, nx), 2000.0)
+    population[-1, -1] = 0.0  # nobody lives here
+    return xr.Dataset({"rainfall": (("time", "y", "x"), rain.astype(np.float32)),
+                       "mean_temperature": (("time", "y", "x"), temperature.astype(np.float32)),
+                       "population": (("y", "x"), population.astype(np.float32))},
+                      coords={"time": time, "y": y, "x": x}, attrs={"cell_km": (5.6, 5.4)})
+
+
+def priors(**options):
+    _, merged = config.load({"burn_in_years": 2, **options}, base=grid.default_priors())
+    return merged
+
+
+def test_context_skips_sea_and_empty_cells():
+    ctx = grid.context(covariates())
+    assert ctx.n_facilities == 6 * 7 - 2 and ctx.n_periods == 400 and ctx.steps_per_period == 1
+    assert ctx.grid.shape == (6, 7) and ctx.data["population"].shape == (40, 400)
+
+
+def test_run_gives_daily_rasters():
+    simulated, checkpoint = grid.run(covariates(), priors(), seed=1)
+    assert simulated["prevalence"].dims == ("time", "y", "x") and simulated.sizes["time"] == 400
+    prevalence = simulated["prevalence"].values
+    assert np.isnan(prevalence[:, 0, 0]).all() and np.isnan(prevalence[:, -1, -1]).all()
+    assert np.isfinite(prevalence[:, 1, 1]).all() and ((prevalence[:, 1:, 1:-1] >= 0) & (prevalence[:, 1:, 1:-1] <= 1)).all()
+    assert float(simulated["incidence"].sum()) > 0
+    weighted = grid.population_weighted(simulated)
+    assert weighted.dims == ("time",) and np.isfinite(weighted).all()
+    assert checkpoint["last_period"] == "2002-02-04" and "dynamics.larval_capacity.spatial" in checkpoint["world"]
+
+
+def test_travel_between_cells_runs_on_the_grid():
+    simulated, _ = grid.run(covariates(days=60), priors(mobility=0.3), seed=2)
+    assert np.isfinite(simulated["prevalence"].values[:, 1:, 1:-1]).all()
+
+
+def test_checkpoint_continues_the_world():
+    full = covariates(days=400)
+    first, checkpoint = grid.run(full.isel(time=slice(0, 200)), priors(), seed=1)
+    second, _ = grid.run(full.isel(time=slice(200, 400)), priors(), seed=2, checkpoint=checkpoint)
+    assert second.sizes["time"] == 200
+    # No jump at the join: the state carries over (a restart would burn in again).
+    jump = np.nanmax(np.abs(second["prevalence"].values[0] - first["prevalence"].values[-1]))
+    assert jump < 0.02
+    with pytest.raises(ValueError):
+        grid.run(full.isel(time=slice(100, 300)), priors(), seed=3, checkpoint=checkpoint)
+
+
+def test_aggregate_sums_population_and_bilinear_is_exact_for_planes():
+    fine_y, fine_x = 14.0 - 0.01 * np.arange(20), -15.0 + 0.01 * np.arange(30)
+    fine = xr.DataArray(np.ones((20, 30)), coords={"y": fine_y, "x": fine_x}, dims=("y", "x"))
+    coarse_y, coarse_x = 14.02 - 0.05 * np.arange(5), -14.98 + 0.05 * np.arange(6)
+    summed = rasters.aggregate(fine, coarse_y, coarse_x, "sum")
+    assert summed.sum() == pytest.approx(600) and summed.shape == (5, 6)
+
+    plane = xr.DataArray(2 * coarse_y[:, None] + 3 * coarse_x[None, :], coords={"y": coarse_y, "x": coarse_x},
+                         dims=("y", "x"))
+    inner_y, inner_x = fine_y[(fine_y <= coarse_y[0]) & (fine_y >= coarse_y[-1])], fine_x[(fine_x >= coarse_x[0]) & (fine_x <= coarse_x[-1])]
+    np.testing.assert_allclose(rasters.bilinear(plane, inner_y, inner_x), 2 * inner_y[:, None] + 3 * inner_x[None, :])
+
+
+def test_fill_nearest_fills_missing_cells():
+    values = np.array([[np.nan, np.nan, 1.0], [np.nan, 2.0, np.nan]])
+    filled = rasters.fill_nearest(values)
+    assert np.isfinite(filled).all() and filled[1, 1] == 2.0 and filled[0, 2] == 1.0
+
+
+def test_load_regrids_files(tmp_path):
+    ds = covariates(days=30)
+    rain_path, temp_path, pop_path = tmp_path / "rain.nc", tmp_path / "temp.nc", tmp_path / "pop.nc"
+    ds[["rainfall"]].rename(time="t").to_netcdf(rain_path)
+    # Temperature on a coarser grid, as ERA5-Land against CHIRPS.
+    ds[["mean_temperature"]].isel(y=slice(0, None, 2), x=slice(0, None, 2)).to_netcdf(temp_path)
+    pop = xr.Dataset({"pop_total": (("y", "x"), np.full((30, 35), 10.0))},
+                     coords={"y": 14.02 - 0.01 * np.arange(30), "x": -15.02 + 0.01 * np.arange(35)})
+    pop.to_netcdf(pop_path)
+    loaded = rasters.load(rain_path, temp_path, pop_path, start="2001-01-05", end="2001-01-20")
+    assert loaded.sizes == {"time": 16, "y": 6, "x": 7}
+    assert np.isnan(loaded["mean_temperature"].values[:, 0, 0]).all()  # the sea, from rainfall
+    assert np.isfinite(loaded["mean_temperature"].values[:, 1:, 1:]).all()
+    assert float(loaded["population"].sum()) == pytest.approx(30 * 35 * 10.0)
+
+
+def test_degree_of_urbanisation():
+    y, x = 14.0 - 0.009 * np.arange(40), -15.0 + 0.009 * np.arange(40)
+    people = np.full((40, 40), 50.0)  # rural, about 60 per km2
+    people[5:15, 5:15] = 3000.0  # a city of 300,000
+    people[25:28, 25:30] = 500.0  # a town of 7,500
+    people[35, 35] = 3000.0  # one dense pixel: not a city
+    classes = rasters.degree_of_urbanisation(xr.DataArray(people, coords={"y": y, "x": x}, dims=("y", "x")))
+    assert (classes[5:15, 5:15] == rasters.URBAN_CENTRE).all()
+    assert (classes[25:28, 25:30] == rasters.URBAN_CLUSTER).all()
+    assert classes[35, 35] == rasters.RURAL and classes[0, 0] == rasters.RURAL
+
+
+def test_urban_cells_have_less_transmission():
+    ds = covariates(days=60)
+    rural = ds.assign(urban_share=(("y", "x"), np.zeros((6, 7))), periurban_share=(("y", "x"), np.zeros((6, 7))))
+    urban = rural.assign(urban_share=(("y", "x"), np.ones((6, 7))))
+    by_rural, _ = grid.run(rural, priors(urban_habitat_factor=0.1), seed=1)
+    by_urban, _ = grid.run(urban, priors(urban_habitat_factor=0.1), seed=1)
+    assert float(by_urban["eir"].sum()) < 0.5 * float(by_rural["eir"].sum())
+
+
+def test_smc_only_where_covered():
+    ds = covariates(days=365).assign(smc_coverage=(("y", "x"), np.zeros((6, 7))))
+    options = {"smc_start_year": 2000, "smc_first_month": 1, "smc_last_month": 12, "smc_effect": 0.9}
+    without, _ = grid.run(ds, priors(**options), seed=1)
+    with_smc, _ = grid.run(ds.assign(smc_coverage=(("y", "x"), np.ones((6, 7)))), priors(**options), seed=1)
+    np.testing.assert_allclose(without["eir"].values, grid.run(covariates(days=365), priors(), seed=1)[0]["eir"].values, rtol=1e-4)
+    assert float(with_smc["incidence"].sum()) < 0.5 * float(without["incidence"].sum())
+
+
+def test_slow_water_keeps_habitat_after_the_rains():
+    ds = covariates(days=365)  # rain from about April to September
+    fast, _ = grid.run(ds, priors(water_memory_days=3.0), seed=1, variables="all")
+    slow, _ = grid.run(ds, priors(water_memory_days=3.0, slow_water_share=0.8, slow_water_memory_days=90.0), seed=1,
+                       variables="all")
+    habitat_fast, habitat_slow = fast["habitat"].values[:, 2, 2], slow["habitat"].values[:, 2, 2]
+    rainy, after = slice(150, 250), slice(330, 365)
+    assert habitat_slow[after].mean() > 2 * habitat_fast[after].mean()
+    assert habitat_fast[rainy].mean() > habitat_fast[after].mean()
+
+
+def test_shared_habitat_noise_is_spatially_smooth():
+    ds = covariates(days=250, ny=14, nx=14)
+    options = {"habitat_noise_sd": 0.6, "habitat_noise_shared": 1.0, "habitat_noise_modes": 4}
+
+    def moving_spatial_pattern(range_km):
+        """How much the pattern over cells moves in time: the spread between cells of log eir about the mean
+        over cells, which leaves out what stays fixed (each cell's own capacity and climate)."""
+        sim, _ = grid.run(ds, priors(habitat_noise_range_km=range_km, **options), seed=3)
+        values = np.log(sim["eir"].values[150:, 1:, 1:-1] + 1e-9)
+        return float(np.mean(np.std(values - values.mean(axis=(1, 2), keepdims=True), axis=0)))
+
+    # One anomaly everywhere moves every cell together, so the pattern over cells hardly changes;
+    # anomalies of 10 km cover a few cells at a time, so it changes much more.
+    assert moving_spatial_pattern(10.0) > 3 * moving_spatial_pattern(0.0)
+    assert moving_spatial_pattern(10.0) > moving_spatial_pattern(100.0)
+
+
+def test_habitat_covariates_scale_the_carrying_capacity():
+    """A habitat covariate raises transmission where it is high and leaves the rest of the map alone, and its
+    coefficient of 0 (the default) reproduces the simulation that has no covariate at all.
+
+    Read on the EIR, which rises with the carrying capacity throughout; incidence does not, because in a
+    saturated place more transmission buys immunity and so fewer clinical cases."""
+    cov = covariates()
+    wetness = np.zeros(cov["population"].shape, dtype=np.float32)
+    wetness[:, wetness.shape[1] // 2:] = 1.0
+    with_covariate = cov.assign(gambiae=(("y", "x"), wetness))
+
+    base = priors()
+    plain, _ = grid.run(cov, base, 1)
+    same, _ = grid.run(with_covariate, base, 1)
+    np.testing.assert_allclose(plain["incidence"].values, same["incidence"].values, rtol=1e-5)
+
+    raised = {**base, "dynamics": {**base["dynamics"], "habitat_gambiae": 1.5}}
+    changed, _ = grid.run(with_covariate, raised, 1)
+    mean = lambda sim, where: float(np.nanmean(sim["eir"].values[:, where]))
+    assert mean(changed, wetness == 1.0) > 1.5 * mean(same, wetness == 1.0)
+    np.testing.assert_allclose(mean(changed, wetness == 0.0), mean(same, wetness == 0.0), rtol=0.05)
+
+
+def test_gravity_sends_travellers_to_people_nearby():
+    """``Grid.gravity`` averages a value over the population weighted by distance: with no range the whole area
+    is one pool, and with one, a place far from the only source draws far less of it."""
+    from malaria_sim.space import Grid
+
+    n = 24
+    grid_ = Grid(square=np.array([[0, i] for i in range(n)]), shape=(1, n), km=(5.5, 5.5))
+    people = np.full(n, 2000.0)
+    source = np.array([1.0] * 4 + [0.0] * (n - 4))  # the value is 1 only at the western end
+
+    pooled = float(np.asarray(grid_.gravity(0.0, people)(source)))
+    assert pooled == pytest.approx(4 / n, rel=1e-5)  # population is uniform, so just the share of the area
+
+    near, far = (np.asarray(grid_.gravity(40.0, people)(source))[s] for s in (slice(6, 9), slice(21, None)))
+    assert far.mean() < 0.25 * near.mean()
+    assert np.all(np.diff(np.asarray(grid_.gravity(40.0, people)(source))[4:]) < 0)  # falls off with distance
+
+
+def test_national_travel_range_lowers_transmission_far_from_the_source():
+    """In the simulation, a range on the long-distance travel leaves a place far from the only transmission
+    with a lower EIR than pooling the whole area does."""
+    cov = covariates(ny=4, nx=24)
+    # Transmission only in the west: elsewhere the habitat is nil, so what reaches the east arrives by travel.
+    gambiae = np.full(cov["population"].shape, -5.0, dtype=np.float32)
+    gambiae[:, :4] = 2.0
+    cov = cov.assign(gambiae=(("y", "x"), gambiae))
+
+    def eir(range_km):
+        p = priors(habitat_gambiae=2.0, national_travel=0.05, national_travel_range_km=range_km)
+        # No random spread between cells, so the two ends differ only by where the travellers come from.
+        p = {**p, "dynamics": {**p["dynamics"], "larval_capacity": 0.15}}
+        sim, _ = grid.run(cov, p, 1)
+        return np.nan_to_num(sim["eir"].values).mean(axis=0)[:, 21:].mean()
+
+    assert eir(40.0) < 0.5 * eir(0.0)

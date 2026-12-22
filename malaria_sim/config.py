@@ -53,10 +53,11 @@ def apply_options(priors: dict, options: dict) -> dict:
     return merged
 
 
-def load(options: dict | None = None, priors_file: str | None = None) -> tuple[int, dict]:
-    """The seed and the priors after applying a priors file and flat options."""
+def load(options: dict | None = None, priors_file: str | None = None, base: dict | None = None) -> tuple[int, dict]:
+    """The seed and the priors after applying a priors file and flat options to ``base`` (default
+    ``default_priors()``)."""
     options = dict(options or {})
-    priors = default_priors()
+    priors = deepcopy(base) if base is not None else default_priors()
     priors_file = priors_file or options.get("priors") or None
     if priors_file:
         priors = merge_priors(priors, yaml.safe_load(Path(priors_file).read_text()))

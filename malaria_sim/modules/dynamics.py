@@ -8,7 +8,9 @@ larvae per person).
 **Mosquitoes.** Larvae ``L`` hatch from eggs laid by all adult females (``egg_rate``), develop at
 ``larval_development_rate`` and die at a rate set so that a share ``larval_survival`` would reach adulthood
 without crowding, raised by density dependence ``(1 + L / K)``. The carrying capacity ``K`` is the facility's
-``larval_capacity`` times the rainfall-driven ``habitat``, with autocorrelated noise. Half the emerging adults
+``larval_capacity`` times the rainfall-driven ``habitat``, with autocorrelated noise, and lower where people live
+in towns (``urban_factor``), times ``habitat_multiplier`` when the data has it and
+``exp(habitat_log_multiplier)``, a log-linear model of the habitat covariates it has. Half the emerging adults
 are female. Adult females are susceptible ``Sv``, incubating ``E1-E3`` (three stages, so the extrinsic
 incubation period has a realistic, peaked distribution; each stage lasts a third of
 1 / ``parasite_development_rate``) or infectious ``Iv``, and die at ``mosquito_mortality`` throughout.
@@ -17,7 +19,12 @@ Mosquitoes are infected at ``biting_rate * vector_competence`` times the infecti
 **People.** Susceptible ``S`` are infected at the force of infection
 ``biting_rate * mosquito_to_human * Iv * (1 - infection_protection) + imported``, of which a share ``mobility``
 is instead the force of infection at nearby facilities (people travel and are bitten there; weighted by
-``exp(-distance / mobility_range_km)``), so epidemics spread between neighbours. They pass the liver stage ``ES``
+``exp(-distance / mobility_range_km)``; on a grid, between its squares, see ``space.Grid.spreader``), so
+epidemics spread between neighbours, and a share ``national_travel`` is the force of infection where its
+long-distance travellers go (long trips: to family, markets, seasonal work) -- the population weighted by
+``exp(-distance / national_travel_range_km)``, or, with a range of 0, anywhere in the simulated area weighted
+by population alone. So places with no local transmission get cases when and where transmission elsewhere is
+high, and, with a range, mostly from the populous places near them. They pass the liver stage ``ES``
 and then become clinical with probability ``clinical_probability_naive`` or asymptomatic ``A``. Clinical cases
 seek care with probability ``treatment_seeking`` and are treated ``T``; the rest stay clinical and untreated
 ``C`` before becoming asymptomatic. Treated and asymptomatic infections clear to ``R``, who have clinical
@@ -39,7 +46,7 @@ import numpyro
 import numpyro.distributions as dist
 
 from ..context import Context
-from ..priors import Params
+from ..priors import WORLD, Params
 
 NAME = "dynamics"
 INPUTS = (
@@ -82,6 +89,66 @@ def _neighbours(distances, range_km):
     return jnp.where(total > 1e-12, weight / jnp.maximum(total, 1e-12), jnp.eye(n))
 
 
+# Gridded covariates of larval habitat that climate and urbanisation miss. Each has a coefficient
+# ``habitat_<name>``: the change in log carrying capacity per standardised unit of it. Together they replace the
+# per-region ``habitat_multiplier`` a calibration fits, which has one free number per region and so cannot be
+# wrong anywhere it is fitted, nor say anything anywhere it is not.
+HABITAT_COVARIATES = ("gambiae", "arabiensis", "funestus", "melas")
+
+
+def habitat_log_multiplier(ctx: Context, p: Params):
+    """Log larval habitat from the habitat covariates the data has, (facilities,) or 0.0 if it has none.
+
+    Each covariate in ``HABITAT_COVARIATES`` that is in the data contributes ``habitat_<name>`` times its value.
+    The covariates are expected standardised (mean 0, sd 1 over the populated cells), so the coefficients are
+    comparable with one another and a prior on them does not depend on the units of the layer."""
+    terms = [p(f"habitat_{name}") * jnp.asarray(ctx.data[name])[:, 0]
+             for name in HABITAT_COVARIATES if name in ctx.data]
+    return sum(terms) if terms else 0.0
+
+
+def urban_factor(ctx: Context, p: Params):
+    """Larval habitat per person relative to the countryside, by how urban the location's people are.
+
+    Towns and cities have less breeding habitat per person (paved and drained ground, piped water, crowding)
+    and better housing, so transmission is much lower there. With ``urban_share`` and ``periurban_share`` in the
+    data (the share of people in urban centres and in other urban clusters, see ``rasters``), the carrying
+    capacity is the mean over the location's people of 1 (rural), ``periurban_habitat_factor`` or
+    ``urban_habitat_factor``. Without them it is 1."""
+    if "urban_share" not in ctx.data:
+        return 1.0
+    urban = jnp.asarray(ctx.data["urban_share"])[:, 0]
+    periurban = jnp.asarray(ctx.data.get("periurban_share", ctx.data["urban_share"] * 0))[:, 0]
+    return (1 - urban - periurban) + urban * p("urban_habitat_factor") + periurban * p("periurban_habitat_factor")
+
+
+def _travel(ctx: Context, range_km):
+    """The function that averages a value per facility over the places its travellers go."""
+    if ctx.grid is not None:
+        return ctx.grid.spreader(range_km)  # by FFT, without a matrix over thousands of cells
+    neighbours = _neighbours(ctx.distances(), range_km)
+    return lambda values: neighbours @ values
+
+
+def _national(ctx: Context, range_km):
+    """Where long-distance travellers go: to people, and less often the further away they are.
+
+    The destination is the population weighted by ``exp(-distance / national_travel_range_km)``, so a place is
+    seeded mostly from the populous places near it. With a range of 0 the distance term drops out and every
+    location draws from the same country-wide pool, which is what the model did before the range existed and
+    what it still does by default. Without a range, a region 700 km from the one outbreak is seeded as heavily
+    per head as its neighbour."""
+    people = jnp.asarray(ctx.data["population"][:, 0])
+    if ctx.grid is not None:
+        return ctx.grid.gravity(range_km, people)
+    total = jnp.sum(people)
+    if range_km is None or range_km <= 0:
+        return lambda values: jnp.sum(people * values) / jnp.maximum(total, 1e-9)
+    weight = jnp.exp(-jnp.asarray(ctx.distances()) / range_km) * people[None, :]
+    weight = weight / jnp.maximum(weight.sum(axis=1, keepdims=True), 1e-9)
+    return lambda values: weight @ values
+
+
 def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     """Advance the state by ``h`` days; ``x`` holds this period's inputs and ``k`` the facility constants."""
     bite = x["biting_rate"] * x["biting_multiplier"]
@@ -89,7 +156,10 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     infectious = k["inf_c"] * s["C"] + k["inf_t"] * s["T"] + k["inf_a"] * s["A"]
     lam_v = bite * x["vector_competence"] * infectious
     local = bite * k["b"] * s["Iv"] * (1 - x["infection_protection"])
-    lam_h = (1 - k["mobility"]) * local + k["mobility"] * (k["neighbours"] @ local) + k["imported"]
+    away = k["travel"](local)
+    pooled = k["national"](local)  # where long-distance travellers go, by population and distance
+    lam_h = ((1 - k["mobility"] - k["national_travel"]) * local + k["mobility"] * away
+             + k["national_travel"] * pooled + k["imported"])
 
     # Larvae: eggs in; development and density-dependent death out (exact for constant inflow over the step).
     survival = jnp.clip(x["larval_survival"], 1e-3, 1.0)
@@ -186,19 +256,35 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "imported": p.per_facility("imported_per_1000_per_year") / 1000 / 365.25,
         "death": 1 / (365.25 * p.per_facility("life_expectancy_years")),
         "mobility": p.per_facility("mobility"),
-        "neighbours": _neighbours(ctx.distances(), p("mobility_range_km")),
+        "travel": _travel(ctx, p("mobility_range_km")),
+        "national_travel": p.per_facility("national_travel"),
+        "national": _national(ctx, p("national_travel_range_km")),
     }
-    capacity = p.per_facility("larval_capacity")
+    capacity = p.per_facility("larval_capacity") * urban_factor(ctx, p)
+    if "habitat_multiplier" in ctx.data:  # what climate and urbanisation miss, from calibration (see grid)
+        capacity = capacity * jnp.asarray(ctx.data["habitat_multiplier"])[:, 0]
+    capacity = capacity * jnp.exp(habitat_log_multiplier(ctx, p))
 
     # Autocorrelated noise on the larval habitat: weather and water management that the covariates miss.
     ar = p("habitat_noise_ar") ** (1 / ctx.per_month)
     noise_sd = p("habitat_noise_sd")
     innovations = numpyro.sample("habitat_noise_innovations", dist.Normal(0, 1).expand([m, n]))
-    # A share of the innovations is common to all facilities (weather anomalies span a region), so the noise
-    # does not average away when facilities are summed to districts.
-    common = numpyro.sample("habitat_noise_common", dist.Normal(0, 1).expand([m]))
+    # A share ``habitat_noise_shared`` of the innovations is shared between places, so the noise does not
+    # average away when they are summed to districts or regions. With ``habitat_noise_range_km`` 0 that share is
+    # one value for everywhere; above 0 it is ``habitat_noise_modes`` smooth fields of that length scale, each
+    # with its own series over time, so an anomaly covers an area rather than the whole map.
     shared = p("habitat_noise_shared")
-    innovations = jnp.sqrt(shared) * common[:, None] + jnp.sqrt(1 - shared) * innovations
+    range_km = p("habitat_noise_range_km")
+    if range_km > 0:
+        modes = int(p("habitat_noise_modes"))
+        with numpyro.plate("habitat_noise_field", ctx.n_spatial_white * modes):
+            white = numpyro.sample("habitat_noise_white", dist.Normal(0, 1), infer=WORLD)
+        fields = jnp.stack([ctx.spatial_field(range_km, part) for part in jnp.split(white, modes)])
+        weights = numpyro.sample("habitat_noise_weights", dist.Normal(0, 1).expand([m, modes]))
+        common = (weights @ fields) / jnp.sqrt(modes)  # (periods, facilities), unit variance
+    else:
+        common = numpyro.sample("habitat_noise_common", dist.Normal(0, 1).expand([m]))[:, None]
+    innovations = jnp.sqrt(shared) * common + jnp.sqrt(1 - shared) * innovations
     previous = state["noise"] if state else jnp.zeros(n)
 
     def ar_step(prev, z):
@@ -221,12 +307,14 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     if state:
         start = {name: state[name] for name in COMPARTMENTS}
     else:
+        # The first year again and again, looped rather than tiled so a daily grid of many cells fits in memory.
         year = ctx.first_year
-        burn_in = {name: jnp.tile(value[:year], (int(p("burn_in_years")),) + (1,) * (value.ndim - 1)) for name, value in xs.items()}
-        burn_in["capacity"] = capacity[None, :] * jnp.tile(per_period("habitat")[:year], (int(p("burn_in_years")), 1))
+        burn_in = {name: value[:year] for name, value in xs.items()}
+        burn_in["capacity"] = capacity[None, :] * per_period("habitat")[:year]
         for name, neutral in (("biting_multiplier", 1.0), ("mosquito_mortality_multiplier", 1.0), ("infection_protection", 0.0)):
             burn_in[name] = jnp.full_like(burn_in[name], neutral)
-        start, _ = simulate_periods(initial_state(capacity), burn_in, k, steps)
+        start = jax.lax.fori_loop(0, int(p("burn_in_years")),
+                                  lambda _, s: simulate_periods(s, burn_in, k, steps)[0], initial_state(capacity))
 
     final, out = simulate_periods(start, xs, k, steps)
     population = jnp.asarray(ctx.data["population"])
