@@ -29,7 +29,12 @@ and then become clinical with probability ``clinical_probability_naive`` or asym
 seek care with probability ``treatment_seeking`` and are treated ``T``; the rest stay clinical and untreated
 ``C`` before becoming asymptomatic. Treated and asymptomatic infections clear to ``R``, who have clinical
 immunity: when infected again (through ``ER``) they become clinical only with probability
-``clinical_probability_immune``. Immunity wanes back to ``S``. People are born susceptible and die at a constant
+``clinical_probability_immune``. Immunity wanes back to ``S``. A first episode that is treated (``TS``) leaves
+immunity only with probability ``immunity_after_treatment``: clinical immunity comes from long or repeated
+exposure, and an infection cured within days adds little. With 1 (the default) every cleared infection
+leaves immunity for ``immunity_years``, which gives far too few cases for a given prevalence where nearly
+every case is treated at once (Rwanda's community case management; see the disaggregation project's
+``docs/calibration.md``). Treated episodes of people who were immune or carriers (``T``) keep their immunity. People are born susceptible and die at a constant
 rate. Infectiousness to mosquitoes differs by state (``infectiousness_*``).
 
 People who carry an asymptomatic infection can be infected again (**superinfection**): at ``superinfection``
@@ -89,7 +94,7 @@ INPUTS = (
 )
 OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt",
            "prevalence_microscopy_u5", "prevalence_rdt_u5")
-COMPARTMENTS = ("L", "Sv", "E1", "E2", "E3", "Iv", "S", "ES", "ER", "C", "T", "A", "R", "H")
+COMPARTMENTS = ("L", "Sv", "E1", "E2", "E3", "Iv", "S", "ES", "ER", "C", "T", "TS", "A", "R", "H")
 EIP_STAGES = 3
 
 
@@ -179,7 +184,7 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     """Advance the state by ``h`` days; ``x`` holds this period's inputs and ``k`` the facility constants."""
     bite = x["biting_rate"] * x["biting_multiplier"]
     mu_v = x["mosquito_mortality"] * x["mosquito_mortality_multiplier"]
-    infectious = k["inf_c"] * s["C"] + k["inf_t"] * s["T"] + k["inf_a"] * s["A"]
+    infectious = k["inf_c"] * s["C"] + k["inf_t"] * (s["T"] + s["TS"]) + k["inf_a"] * s["A"]
     lam_v = bite * x["vector_competence"] * infectious
     local = bite * k["b"] * s["Iv"] * (1 - x["infection_protection"])
     away = k["travel"](local)
@@ -213,14 +218,17 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     er = _split(s["ER"], {"on": k["liver"], "die": mu_h}, h)
     c = _split(s["C"], {"on": k["recover_c"], "die": mu_h}, h)
     t = _split(s["T"], {"on": k["recover_t"], "die": mu_h}, h)
+    ts = _split(s["TS"], {"on": k["recover_t"], "die": mu_h}, h)  # treated in a first episode, without immunity
     a = _split(s["A"], {"on": k["recover_a"], "ill": k["superinfection"] * lam_h * k["clinical_immune"], "die": mu_h}, h)
     r = _split(s["R"], {"wane": k["waning"], "infected": lam_h, "die": mu_h}, h)
     first_clinical = es["on"] * k["clinical_naive"] + er["on"] * k["clinical_immune"]
     asymptomatic = es["on"] + er["on"] - first_clinical
     clinical = first_clinical + a["ill"]  # with the episodes of carriers infected again
     treated = clinical * k["treatment"]
+    treated_naive = es["on"] * k["clinical_naive"] * k["treatment"]
     untreated = clinical - treated
-    deaths = sh["die"] + es["die"] + er["die"] + c["die"] + t["die"] + a["die"] + r["die"]
+    deaths = sh["die"] + es["die"] + er["die"] + c["die"] + t["die"] + ts["die"] + a["die"] + r["die"]
+    immune_after = ts["on"] * k["immunity_after_treatment"]
 
     new = {
         "L": larvae,
@@ -229,16 +237,17 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
         "E2": s["E2"] - e2["on"] - e2["die"] + e1["on"],
         "E3": s["E3"] - e3["on"] - e3["die"] + e2["on"],
         "Iv": s["Iv"] - iv_out + e3["on"],
-        "S": s["S"] - sh["infected"] - sh["die"] + r["wane"] + deaths,
+        "S": s["S"] - sh["infected"] - sh["die"] + r["wane"] + deaths + ts["on"] - immune_after,
         "ES": s["ES"] - es["on"] - es["die"] + sh["infected"],
         "ER": s["ER"] - er["on"] - er["die"] + r["infected"],
         "C": s["C"] - c["on"] - c["die"] + untreated,
-        "T": s["T"] - t["on"] - t["die"] + treated,
+        "T": s["T"] - t["on"] - t["die"] + treated - treated_naive,
+        "TS": s["TS"] - ts["on"] - ts["die"] + treated_naive,
         "A": s["A"] - a["on"] - a["ill"] - a["die"] + asymptomatic + c["on"],
-        "R": s["R"] - r["wane"] - r["infected"] - r["die"] + t["on"] + a["on"],
+        "R": s["R"] - r["wane"] - r["infected"] - r["die"] + t["on"] + immune_after + a["on"],
         # Cured but still positive by rapid test. Counted beside the compartments (these people are in R, or
         # wherever they went since), so it is left out of the population balance.
-        "H": s["H"] - _leave(s["H"], k["rdt_clear"] + mu_h, h) + t["on"],
+        "H": s["H"] - _leave(s["H"], k["rdt_clear"] + mu_h, h) + t["on"] + ts["on"],
     }
     flows = {"treated": treated, "clinical": clinical, "bites": bite * s["Iv"] * h}
     return new, flows
@@ -257,7 +266,7 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
 
         zeros = jnp.zeros_like(s["S"])
         s, acc = jax.lax.fori_loop(0, steps, body, (s, {"treated": zeros, "clinical": zeros, "bites": zeros}))
-        patent = s["C"] + s["T"]
+        patent = s["C"] + s["T"] + s["TS"]
         return s, {**acc, "prevalence": patent + s["A"],
                    "prevalence_microscopy": patent + k["microscopy_a"] * s["A"],
                    "prevalence_rdt": jnp.minimum(patent + k["rdt_a"] * s["A"] + s["H"], 1.0)}
@@ -283,6 +292,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "recover_t": 1 / p.per_facility("treated_days"),
         "recover_a": 1 / p.per_facility("asymptomatic_days"),
         "waning": 1 / (365.25 * p.per_facility("immunity_years")),
+        "immunity_after_treatment": p.per_facility("immunity_after_treatment"),
         "inf_c": p.per_facility("infectiousness_clinical"),
         "inf_t": p.per_facility("infectiousness_treated"),
         "inf_a": p.per_facility("infectiousness_asymptomatic"),

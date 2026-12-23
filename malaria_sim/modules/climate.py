@@ -16,7 +16,8 @@ outside (Tmin, Tmax):
 - ``mosquito_mortality`` (per day), from daily adult survival ``q2 T^2 + q1 T + q0`` (Martens 1997).
 
 ``heat_tolerance`` (C) shifts every curve to the right, keeping its shape: the mosquitoes experience the mean
-air temperature minus that much. The fits are for *Anopheles gambiae* in the laboratory, while *An. arabiensis*,
+air temperature minus that much. It is tolerance of heat, so it applies in full only on days well above
+``indoor_reference_temperature`` and fades out below it (a logistic in the air temperature, 2 C wide). The fits are for *Anopheles gambiae* in the laboratory, while *An. arabiensis*,
 the main vector of the Sahel, tolerates more heat (Lyons et al. 2014, Parasit Vectors 7:19), and larvae in
 water and adults resting indoors or in shade are cooler than the air on hot days.
 
@@ -85,7 +86,8 @@ def water_pool(rain_per_day, days, memory_days, initial):
 def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict, dict]:
     t = jnp.asarray(ctx.data["mean_temperature"])
 
-    felt = t + p("indoor_buffering") * (p("indoor_reference_temperature") - t) - p("heat_tolerance")
+    reference = p("indoor_reference_temperature")
+    felt = t + p("indoor_buffering") * (reference - t) - p("heat_tolerance") * jax.nn.sigmoid((t - reference) / 2.0)
 
     def curve(kind, trait):
         return kind(felt, p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax"))
