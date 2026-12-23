@@ -20,6 +20,13 @@ air temperature minus that much. The fits are for *Anopheles gambiae* in the lab
 the main vector of the Sahel, tolerates more heat (Lyons et al. 2014, Parasit Vectors 7:19), and larvae in
 water and adults resting indoors or in shade are cooler than the air on hot days.
 
+``indoor_buffering`` (0 to 1) moves the temperature the mosquitoes experience towards
+``indoor_reference_temperature`` by that share, before the shift: resting adults spend most of their time in
+houses, which are warmer than the air in cool highlands and cooler in the heat (Paaijmans & Thomas 2011,
+Malaria Journal 10:183, measured 2 to 3 C above the outdoor mean in huts of the Kenyan highlands). Without it
+the laboratory curves leave almost no transmission at the 18 to 21 C of the East African highlands, where
+malaria is common. 0 leaves the air temperature as it is.
+
 The default curve parameters in ``priors/climate.yaml`` are approximate and must be checked against the
 published fits (Mordecai et al. 2013, Table 1 and Appendix S1) before the simulator is used for research.
 
@@ -78,8 +85,10 @@ def water_pool(rain_per_day, days, memory_days, initial):
 def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict, dict]:
     t = jnp.asarray(ctx.data["mean_temperature"])
 
+    felt = t + p("indoor_buffering") * (p("indoor_reference_temperature") - t) - p("heat_tolerance")
+
     def curve(kind, trait):
-        return kind(t - p("heat_tolerance"), p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax"))
+        return kind(felt, p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax"))
 
     survival = jnp.clip(p("adult_survival_q2") * t**2 + p("adult_survival_q1") * t + p("adult_survival_q0"), 0.01, 0.99)
 

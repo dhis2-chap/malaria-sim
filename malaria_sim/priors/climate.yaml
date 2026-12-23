@@ -19,6 +19,8 @@ parasite_development_tmax: 34.4
 vector_competence_c: 0.0035       # quadratic; probability a bite on an infectious person infects the mosquito
 vector_competence_tmin: 12.2
 vector_competence_tmax: 37.2
+indoor_buffering: 0.0             # share by which felt temperature moves to the reference (houses)
+indoor_reference_temperature: 25.0
 heat_tolerance: 0.0               # C subtracted from temperature in every curve (heat-tolerant vectors, shade)
 adult_survival_q2: -0.000828      # daily adult survival q2 T^2 + q1 T + q0 (Martens 1997)
 adult_survival_q1: 0.0367
