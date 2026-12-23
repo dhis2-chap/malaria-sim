@@ -23,6 +23,7 @@ treatment_seeking:                # chance a clinical case is treated at the fac
 untreated_clinical_days: 15.0     # until an untreated clinical case becomes asymptomatic
 treated_days: 5.0
 asymptomatic_days: 150.0
+carrier_treatment_per_year: 0.0   # times a year a carrier or untreated case is tested and treated, times treatment_seeking
 superinfection: 0.0               # force of infection on asymptomatic carriers relative to others, for new episodes
 microscopy_detectable_asymptomatic: 0.5  # share of asymptomatic infections a blood slide finds
 rdt_detectable_asymptomatic: 0.7  # and a rapid test

@@ -43,6 +43,13 @@ episode, which is treated or not like any other. With ``superinfection`` 0 (the 
 ill until the infection has cleared, which gives too few cases for a given prevalence wherever carriage is
 common.
 
+Carriers and untreated cases can be **found and treated later**: at ``carrier_treatment_per_year`` times
+``treatment_seeking`` they are tested and treated (a fever of another cause that is tested, a household sweep
+by community health workers, care sought late). They count as treated cases, which a facility reports, and
+not as new clinical cases, so ``incidence`` can exceed ``clinical_incidence``. With 0 (the default) an
+infection that was not treated at once is carried until it clears by itself, which gives too much
+prevalence for the cases where testing is easy to get (Rwanda, the south-east of Senegal).
+
 Outputs per period: ``incidence``, the clinical cases that come to the facility for treatment (the cases a
 facility can report); ``clinical_incidence``, all clinical cases; ``prevalence``, the share infected at the end
 of the period; and ``eir``, infectious bites per person in the period.
@@ -216,10 +223,11 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     sh = _split(s["S"], {"infected": lam_h, "die": mu_h}, h)
     es = _split(s["ES"], {"on": k["liver"], "die": mu_h}, h)
     er = _split(s["ER"], {"on": k["liver"], "die": mu_h}, h)
-    c = _split(s["C"], {"on": k["recover_c"], "die": mu_h}, h)
+    c = _split(s["C"], {"on": k["recover_c"], "found": k["found"], "die": mu_h}, h)
     t = _split(s["T"], {"on": k["recover_t"], "die": mu_h}, h)
     ts = _split(s["TS"], {"on": k["recover_t"], "die": mu_h}, h)  # treated in a first episode, without immunity
-    a = _split(s["A"], {"on": k["recover_a"], "ill": k["superinfection"] * lam_h * k["clinical_immune"], "die": mu_h}, h)
+    a = _split(s["A"], {"on": k["recover_a"], "ill": k["superinfection"] * lam_h * k["clinical_immune"],
+                        "found": k["found"], "die": mu_h}, h)
     r = _split(s["R"], {"wane": k["waning"], "infected": lam_h, "die": mu_h}, h)
     first_clinical = es["on"] * k["clinical_naive"] + er["on"] * k["clinical_immune"]
     asymptomatic = es["on"] + er["on"] - first_clinical
@@ -227,6 +235,7 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     treated = clinical * k["treatment"]
     treated_naive = es["on"] * k["clinical_naive"] * k["treatment"]
     untreated = clinical - treated
+    found = a["found"] + c["found"]  # carriers and untreated cases tested and treated later
     deaths = sh["die"] + es["die"] + er["die"] + c["die"] + t["die"] + ts["die"] + a["die"] + r["die"]
     immune_after = ts["on"] * k["immunity_after_treatment"]
 
@@ -240,16 +249,16 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
         "S": s["S"] - sh["infected"] - sh["die"] + r["wane"] + deaths + ts["on"] - immune_after,
         "ES": s["ES"] - es["on"] - es["die"] + sh["infected"],
         "ER": s["ER"] - er["on"] - er["die"] + r["infected"],
-        "C": s["C"] - c["on"] - c["die"] + untreated,
-        "T": s["T"] - t["on"] - t["die"] + treated - treated_naive,
+        "C": s["C"] - c["on"] - c["found"] - c["die"] + untreated,
+        "T": s["T"] - t["on"] - t["die"] + treated - treated_naive + found,
         "TS": s["TS"] - ts["on"] - ts["die"] + treated_naive,
-        "A": s["A"] - a["on"] - a["ill"] - a["die"] + asymptomatic + c["on"],
+        "A": s["A"] - a["on"] - a["ill"] - a["found"] - a["die"] + asymptomatic + c["on"],
         "R": s["R"] - r["wane"] - r["infected"] - r["die"] + t["on"] + immune_after + a["on"],
         # Cured but still positive by rapid test. Counted beside the compartments (these people are in R, or
         # wherever they went since), so it is left out of the population balance.
         "H": s["H"] - _leave(s["H"], k["rdt_clear"] + mu_h, h) + t["on"] + ts["on"],
     }
-    flows = {"treated": treated, "clinical": clinical, "bites": bite * s["Iv"] * h}
+    flows = {"treated": treated + found, "clinical": clinical, "bites": bite * s["Iv"] * h}
     return new, flows
 
 
@@ -297,6 +306,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "inf_t": p.per_facility("infectiousness_treated"),
         "inf_a": p.per_facility("infectiousness_asymptomatic"),
         "superinfection": p.per_facility("superinfection"),
+        "found": p.per_facility("carrier_treatment_per_year") / 365.25 * p.per_facility("treatment_seeking"),
         "microscopy_a": p.per_facility("microscopy_detectable_asymptomatic"),
         "rdt_a": p.per_facility("rdt_detectable_asymptomatic"),
         "rdt_clear": 1 / p.per_facility("rdt_positive_days_after_treatment"),
