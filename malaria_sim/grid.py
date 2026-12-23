@@ -51,7 +51,7 @@ from .space import Grid
 
 GRID_PIPELINE = (climate, interventions, dynamics)
 OUTPUTS = ("prevalence", "incidence", "clinical_incidence", "eir", "prevalence_microscopy", "prevalence_rdt",
-           "prevalence_microscopy_u5", "prevalence_rdt_u5")
+           "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5")
 # Optional covariates constant in time.
 STATIC = ("urban_share", "periurban_share", "habitat_multiplier", "smc_coverage", "itn_coverage",
           "irs_coverage") + dynamics.HABITAT_COVARIATES

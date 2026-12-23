@@ -56,6 +56,27 @@ how many cases are treated for the same transmission, and so how much prevalence
 reported, from year to year. Rwanda's surveyed prevalence fell twelve times from 2017 to 2023 while its
 reported cases fell seven times.
 
+**Age groups** (``age_groups`` 1; off by default). People are then held in three groups: under five, 5 to 14,
+and 15 and over, each with all the compartments above (as shares of the whole population). Children are
+born susceptible into the first group and move up at 1/5 and 1/10 a year; only the oldest group dies, at the
+rate that keeps the groups' sizes constant (``under_five_share`` of the people are under five, twice that are
+5 to 14). The groups differ in four ways, each a parameter:
+
+- *bites*: a small child gets ``child_biting`` times the bites of an adult (body surface), a child of 5 to 14
+  halfway between; the bites are shared out so that their total is unchanged;
+- *care*: the odds that a small child's fever is treated are ``child_care_odds`` times those of others;
+- *immunity*: a child with clinical immunity still falls ill more often than an adult: with probability
+  ``clinical_probability_immune`` plus ``child_susceptibility`` of the way to ``clinical_probability_naive``
+  (half of that for 5 to 14);
+- *detection*: adults carry thinner infections: a slide or rapid test finds an asymptomatic adult's infection
+  ``adult_detectability`` times as often as a child's.
+
+So where transmission is low most cases are adults (many people, more bites, no immunity) while a survey of
+small children finds little, and where it is high the cases are children's. Without age groups everyone is
+alike and the under-five survey outputs are the all-age ones restated by a fixed curve (below). With them,
+``prevalence_microscopy_u5`` and ``prevalence_rdt_u5`` are the first group's own, and ``incidence_u5`` is the
+treated cases among children under five (zero without age groups).
+
 Outputs per period: ``incidence``, the clinical cases that come to the facility for treatment (the cases a
 facility can report); ``clinical_incidence``, all clinical cases; ``prevalence``, the share infected at the end
 of the period; and ``eir``, infectious bites per person in the period.
@@ -106,7 +127,20 @@ INPUTS = (
     "smc_child_protection",
 )
 OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt",
-           "prevalence_microscopy_u5", "prevalence_rdt_u5")
+           "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5")
+PEOPLE = ("S", "ES", "ER", "C", "T", "TS", "A", "R", "H")  # held per age group when there are age groups
+AGE_OUT = (1 / 5, 1 / 10, 0.0)  # a year: the rate of moving up from under five, from 5 to 14, and from 15 and over
+
+
+def _all_ages(x):
+    """A quantity of people summed over the age groups (its first axis), or itself when there are none."""
+    return x.sum(axis=0) if x.ndim == 2 else x
+
+
+def age_shares(under_five_share):
+    """The share of people in each age group. With children moving up at ``AGE_OUT`` and deaths only in the
+    oldest group, the 5 to 14 are twice the under-fives and the rest are 15 and over."""
+    return jnp.stack([under_five_share, 2 * under_five_share, 1 - 3 * under_five_share])
 COMPARTMENTS = ("L", "Sv", "E1", "E2", "E3", "Iv", "S", "ES", "ER", "C", "T", "TS", "A", "R", "H")
 EIP_STAGES = 3
 
@@ -197,13 +231,14 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     """Advance the state by ``h`` days; ``x`` holds this period's inputs and ``k`` the facility constants."""
     bite = x["biting_rate"] * x["biting_multiplier"]
     mu_v = x["mosquito_mortality"] * x["mosquito_mortality_multiplier"]
-    infectious = k["inf_c"] * s["C"] + k["inf_t"] * (s["T"] + s["TS"]) + k["inf_a"] * s["A"]
+    # ``k["bites"]`` is each age group's bites relative to the mean person (1.0 without age groups).
+    infectious = _all_ages(k["bites"] * (k["inf_c"] * s["C"] + k["inf_t"] * (s["T"] + s["TS"]) + k["inf_a"] * s["A"]))
     lam_v = bite * x["vector_competence"] * infectious
     local = bite * k["b"] * s["Iv"] * (1 - x["infection_protection"])
     away = k["travel"](local)
     pooled = k["national"](local)  # where long-distance travellers go, by population and distance
     lam_h = ((1 - k["mobility"] - k["national_travel"]) * local + k["mobility"] * away
-             + k["national_travel"] * pooled + k["imported"])
+             + k["national_travel"] * pooled + k["imported"]) * k["bites"]
 
     # Larvae: eggs in; development and density-dependent death out (exact for constant inflow over the step).
     survival = jnp.clip(x["larval_survival"], 1e-3, 1.0)
@@ -225,21 +260,22 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     iv_out = _leave(s["Iv"], mu_v, h)
 
     # People.
-    mu_h = k["death"]
+    mu_h = k["death"]  # per age group with age groups
     sh = _split(s["S"], {"infected": lam_h, "die": mu_h}, h)
     es = _split(s["ES"], {"on": k["liver"], "die": mu_h}, h)
     er = _split(s["ER"], {"on": k["liver"], "die": mu_h}, h)
     # Care seeking this period: the odds of ``treatment_seeking`` times ``x["care"]`` (``care_trend``).
-    odds = k["treatment"] / (1 - k["treatment"]) * x["care"]
+    odds = k["treatment"] / (1 - k["treatment"]) * x["care"] * k["care_odds"]
     treatment = odds / (1 + odds)
     found_rate = k["found"] * treatment
     c = _split(s["C"], {"on": k["recover_c"], "found": found_rate, "die": mu_h}, h)
     t = _split(s["T"], {"on": k["recover_t"], "die": mu_h}, h)
     ts = _split(s["TS"], {"on": k["recover_t"], "die": mu_h}, h)  # treated in a first episode, without immunity
-    a = _split(s["A"], {"on": k["recover_a"], "ill": k["superinfection"] * lam_h * k["clinical_immune"],
+    clinical_immune = k["clinical_immune"] + k["susceptibility"] * (k["clinical_naive"] - k["clinical_immune"])
+    a = _split(s["A"], {"on": k["recover_a"], "ill": k["superinfection"] * lam_h * clinical_immune,
                         "found": found_rate, "die": mu_h}, h)
     r = _split(s["R"], {"wane": k["waning"], "infected": lam_h, "die": mu_h}, h)
-    first_clinical = es["on"] * k["clinical_naive"] + er["on"] * k["clinical_immune"]
+    first_clinical = es["on"] * k["clinical_naive"] + er["on"] * clinical_immune
     asymptomatic = es["on"] + er["on"] - first_clinical
     clinical = first_clinical + a["ill"]  # with the episodes of carriers infected again
     treated = clinical * treatment
@@ -256,7 +292,7 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
         "E2": s["E2"] - e2["on"] - e2["die"] + e1["on"],
         "E3": s["E3"] - e3["on"] - e3["die"] + e2["on"],
         "Iv": s["Iv"] - iv_out + e3["on"],
-        "S": s["S"] - sh["infected"] - sh["die"] + r["wane"] + deaths + ts["on"] - immune_after,
+        "S": s["S"] - sh["infected"] - sh["die"] + r["wane"] + k["born"] * _all_ages(deaths) + ts["on"] - immune_after,
         "ES": s["ES"] - es["on"] - es["die"] + sh["infected"],
         "ER": s["ER"] - er["on"] - er["die"] + r["infected"],
         "C": s["C"] - c["on"] - c["found"] - c["die"] + untreated,
@@ -268,7 +304,13 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
         # wherever they went since), so it is left out of the population balance.
         "H": s["H"] - _leave(s["H"], k["rdt_clear"] + mu_h, h) + t["on"] + ts["on"],
     }
-    flows = {"treated": treated + found, "clinical": clinical, "bites": bite * s["Iv"] * h}
+    if s["S"].ndim == 2:  # growing up: out of each group at its rate, into the next
+        for name in PEOPLE:
+            up = _leave(new[name], k["age_out"], h)
+            new[name] = new[name] - up + jnp.concatenate([jnp.zeros_like(up[:1]), up[:-1]])
+    all_treated = treated + found
+    flows = {"treated": _all_ages(all_treated), "clinical": _all_ages(clinical), "bites": bite * s["Iv"] * h,
+             "treated_u5": all_treated[0] if all_treated.ndim == 2 else jnp.zeros_like(all_treated)}
     return new, flows
 
 
@@ -283,20 +325,29 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
             s, flows = step(s, x, k, h)
             return s, {name: acc[name] + flows[name] for name in acc}
 
-        zeros = jnp.zeros_like(s["S"])
-        s, acc = jax.lax.fori_loop(0, steps, body, (s, {"treated": zeros, "clinical": zeros, "bites": zeros}))
+        zeros = jnp.zeros_like(s["Iv"])
+        s, acc = jax.lax.fori_loop(0, steps, body, (s, {"treated": zeros, "clinical": zeros, "bites": zeros,
+                                                        "treated_u5": zeros}))
         patent = s["C"] + s["T"] + s["TS"]
-        return s, {**acc, "prevalence": patent + s["A"],
-                   "prevalence_microscopy": patent + k["microscopy_a"] * s["A"],
-                   "prevalence_rdt": jnp.minimum(patent + k["rdt_a"] * s["A"] + s["H"], 1.0)}
+        slide = patent + k["microscopy_a"] * k["detectability"] * s["A"]
+        rapid = patent + k["rdt_a"] * k["detectability"] * s["A"] + s["H"]
+        out = {**acc, "prevalence": _all_ages(patent + s["A"]), "prevalence_microscopy": _all_ages(slide),
+               "prevalence_rdt": jnp.minimum(_all_ages(rapid), 1.0)}
+        if patent.ndim == 2:  # the under-fives' own, as a share of them
+            out |= {"slide_u5": slide[0] / k["share"][0], "rapid_u5": jnp.minimum(rapid[0] / k["share"][0], 1.0)}
+        return s, out
 
     return jax.lax.scan(period, state, xs)
 
 
-def initial_state(capacity) -> dict:
+def initial_state(capacity, share=None) -> dict:
+    """``share``: the share of people in each age group, (groups, 1), when there are age groups."""
     zeros = jnp.zeros_like(capacity)
-    return {**{name: zeros for name in COMPARTMENTS}, "L": 0.5 * capacity, "Sv": 0.1 * capacity, "S": zeros + 0.95,
-            "A": zeros + 0.05}
+    start = {**{name: zeros for name in COMPARTMENTS}, "L": 0.5 * capacity, "Sv": 0.1 * capacity, "S": zeros + 0.95,
+             "A": zeros + 0.05}
+    if share is not None:
+        start |= {name: share * start[name][None, :] for name in PEOPLE}
+    return start
 
 
 def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict, dict]:
@@ -326,7 +377,25 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "travel": _travel(ctx, p("mobility_range_km")),
         "national_travel": p.per_facility("national_travel"),
         "national": _national(ctx, p("national_travel_range_km")),
+        # Without age groups: one kind of person, and whoever dies is born again.
+        "bites": 1.0, "care_odds": 1.0, "susceptibility": 0.0, "detectability": 1.0, "born": 1.0,
     }
+    aged = bool(float(p("age_groups")))
+    if aged:
+        share = age_shares(p("under_five_share"))
+        column = lambda values: jnp.stack([jnp.asarray(v, dtype=float) for v in values])[:, None]  # noqa: E731
+        bites = jnp.stack([p("child_biting"), (1 + p("child_biting")) / 2, 1.0])
+        k |= {
+            "share": share[:, None],
+            "bites": (bites / (share * bites).sum())[:, None],
+            "care_odds": column([p("child_care_odds"), 1.0, 1.0]),
+            "susceptibility": column([p("child_susceptibility"), p("child_susceptibility") / 2, 0.0]),
+            "detectability": column([1.0, 1.0, p("adult_detectability")]),
+            "age_out": column(AGE_OUT) / 365.25,
+            # Only the oldest die, at the rate that balances those who join them; the dead are born as under-fives.
+            "death": column([0.0, 0.0, share[1] * AGE_OUT[1] / share[2]]) / 365.25,
+            "born": column([1.0, 0.0, 0.0]),
+        }
     capacity = p.per_facility("larval_capacity") * urban_factor(ctx, p)
     if "habitat_multiplier" in ctx.data:  # what climate and urbanisation miss, from calibration (see grid)
         capacity = capacity * jnp.asarray(ctx.data["habitat_multiplier"])[:, 0]
@@ -375,6 +444,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     steps = ctx.steps_per_period
     if state:
         start = {name: state[name] if name in state else jnp.zeros(n) for name in COMPARTMENTS}  # H is newer
+        if aged and start["S"].ndim == 1:  # a checkpoint from before the age groups: the same in every group
+            start |= {name: k["share"] * start[name][None, :] for name in PEOPLE}
     else:
         # The first year again and again, looped rather than tiled so a daily grid of many cells fits in memory.
         year = ctx.first_year
@@ -388,14 +459,16 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
                                   ("infection_protection", 0.0)):
                 burn_in[name] = jnp.full_like(burn_in[name], neutral)
         start = jax.lax.fori_loop(0, int(p("burn_in_years")),
-                                  lambda _, s: simulate_periods(s, burn_in, k, steps)[0], initial_state(capacity))
+                                  lambda _, s: simulate_periods(s, burn_in, k, steps)[0],
+                                  initial_state(capacity, k["share"] if aged else None))
 
     final, out = simulate_periods(start, xs, k, steps)
     population = jnp.asarray(ctx.data["population"])
     children = 1 - jnp.asarray(inputs["smc_child_protection"])
     outputs = {
-        "prevalence_microscopy_u5": under_five(out["prevalence_microscopy"].T) * children,
-        "prevalence_rdt_u5": under_five(out["prevalence_rdt"].T) * children,
+        "prevalence_microscopy_u5": (out["slide_u5"].T if aged else under_five(out["prevalence_microscopy"].T)) * children,
+        "prevalence_rdt_u5": (out["rapid_u5"].T if aged else under_five(out["prevalence_rdt"].T)) * children,
+        "incidence_u5": out["treated_u5"].T * population,
         "incidence": out["treated"].T * population,
         "clinical_incidence": out["clinical"].T * population,
         "prevalence": out["prevalence"].T,

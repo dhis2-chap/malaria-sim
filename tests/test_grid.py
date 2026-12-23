@@ -243,3 +243,29 @@ def test_smc_is_given_in_a_share_of_cells_and_lowers_prevalence_in_children():
     ratio = (some["prevalence_microscopy_u5"] / some["prevalence_microscopy"]).values[-1, 1:, 1:-1]
     assert ratio[given].max() < 0.6 * ratio[~given].min()  # 0.3 / 0.4 of children's infections prevented
     np.testing.assert_allclose(ratio[~given], 1.1, atol=0.05)  # under-fives read a little above all ages
+
+
+def test_age_groups_keep_their_sizes_and_children_differ():
+    from malaria_sim.modules.dynamics import PEOPLE
+
+    aged, checkpoint = grid.run(covariates(), priors(age_groups=1.0, burn_in_years=6), seed=1)
+    state = checkpoint["state"]["dynamics"] if "state" in checkpoint else checkpoint["dynamics"]
+    people = sum(np.asarray(state[name]) for name in PEOPLE if name != "H")  # groups by cells
+    np.testing.assert_allclose(people.sum(axis=0), 1.0, atol=1e-4)
+    np.testing.assert_allclose(people.mean(axis=1), [0.16, 0.32, 0.52], atol=0.01)
+    inside = (slice(None), slice(1, None), slice(1, -1))
+    cases, of_children = aged["incidence"].values[inside].sum(), aged["incidence_u5"].values[inside].sum()
+    assert 0 < of_children < cases
+    # Bitten less, children carry fewer infections than people of all ages.
+    assert (aged["prevalence_microscopy_u5"].values[inside].mean() < aged["prevalence_microscopy"].values[inside].mean())
+
+    def child_share(**options):
+        simulated, _ = grid.run(covariates(), priors(age_groups=1.0, **options), seed=1)
+        return float(simulated["incidence_u5"].values[inside].sum() / simulated["incidence"].values[inside].sum())
+
+    assert child_share(child_susceptibility=0.8, child_care_odds=3.0) > 1.2 * child_share()
+    thin, _ = grid.run(covariates(), priors(age_groups=1.0, adult_detectability=0.3, burn_in_years=6), seed=1)
+    assert thin["prevalence_microscopy"].values[inside].mean() < aged["prevalence_microscopy"].values[inside].mean()
+    np.testing.assert_allclose(thin["prevalence_microscopy_u5"].values[inside], aged["prevalence_microscopy_u5"].values[inside], rtol=1e-4)
+    without, _ = grid.run(covariates(), priors(), seed=1)
+    assert float(without["incidence_u5"].sum()) == 0
