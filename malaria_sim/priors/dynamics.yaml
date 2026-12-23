@@ -21,6 +21,8 @@ treatment_seeking:                # chance a clinical case is treated at the fac
   value: 0.6
   facility: {sd: 0.6, scale: logit, spatial_fraction: 0.3, range_km: 50.0}
 care_trend: 0.0                   # yearly change of the log odds of treatment_seeking
+care_step: 0.0                    # change of the log odds of treatment_seeking, at once
+care_step_after_years: 0.0        # years after the first period when it happens
 untreated_clinical_days: 15.0     # until an untreated clinical case becomes asymptomatic
 treated_days: 5.0
 asymptomatic_days: 150.0

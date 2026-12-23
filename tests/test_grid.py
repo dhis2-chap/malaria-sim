@@ -269,3 +269,12 @@ def test_age_groups_keep_their_sizes_and_children_differ():
     np.testing.assert_allclose(thin["prevalence_microscopy_u5"].values[inside], aged["prevalence_microscopy_u5"].values[inside], rtol=1e-4)
     without, _ = grid.run(covariates(), priors(), seed=1)
     assert float(without["incidence_u5"].sum()) == 0
+
+
+def test_care_step_raises_treated_cases_from_its_year():
+    inside = (slice(None), slice(1, None), slice(1, -1))
+    before, _ = grid.run(covariates(days=730), priors(treatment_seeking=0.3), seed=1)
+    after, _ = grid.run(covariates(days=730), priors(treatment_seeking=0.3, care_step=1.5, care_step_after_years=1.0), seed=1)
+    ratio = after["incidence"].values[inside].sum(axis=(1, 2)) / before["incidence"].values[inside].sum(axis=(1, 2))
+    np.testing.assert_allclose(ratio[:360], 1.0, rtol=1e-3)
+    assert ratio[400:].mean() > 1.3

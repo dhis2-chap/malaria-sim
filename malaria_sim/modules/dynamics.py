@@ -54,7 +54,8 @@ Care seeking can change over the years: ``care_trend`` is the yearly change of t
 ``treatment_seeking`` (a programme of community health workers that grows, fees that are dropped). It moves
 how many cases are treated for the same transmission, and so how much prevalence goes with the cases
 reported, from year to year. Rwanda's surveyed prevalence fell twelve times from 2017 to 2023 while its
-reported cases fell seven times.
+reported cases fell seven times. It can also change at once: from ``care_step_after_years`` after the first period
+the log odds are ``care_step`` higher (a fee dropped, community case management opened to adults, a strike).
 
 **Age groups** (``age_groups`` 1; off by default). People are then held in three groups: under five, 5 to 14,
 and 15 and over, each with all the compartments above (as shares of the whole population). Children are
@@ -438,7 +439,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     trend = jnp.exp(elapsed_years[:, None] * p.per_facility("habitat_trend")[None, :])
     xs["capacity"] = capacity[None, :] * per_period("habitat") * jnp.exp(noise) * trend
     # Slow change in care seeking (community health workers, fees, access): the odds change by this a year.
-    xs["care"] = jnp.exp(elapsed_years[:, None] * p.per_facility("care_trend")[None, :])
+    xs["care"] = jnp.exp(elapsed_years[:, None] * p.per_facility("care_trend")[None, :]
+                         + (elapsed_years[:, None] >= p("care_step_after_years")) * p.per_facility("care_step")[None, :])
     xs["days"] = jnp.asarray(ctx.days)
 
     steps = ctx.steps_per_period
