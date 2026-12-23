@@ -50,6 +50,12 @@ not as new clinical cases, so ``incidence`` can exceed ``clinical_incidence``. W
 infection that was not treated at once is carried until it clears by itself, which gives too much
 prevalence for the cases where testing is easy to get (Rwanda, the south-east of Senegal).
 
+Care seeking can change over the years: ``care_trend`` is the yearly change of the log odds of
+``treatment_seeking`` (a programme of community health workers that grows, fees that are dropped). It moves
+how many cases are treated for the same transmission, and so how much prevalence goes with the cases
+reported, from year to year. Rwanda's surveyed prevalence fell twelve times from 2017 to 2023 while its
+reported cases fell seven times.
+
 Outputs per period: ``incidence``, the clinical cases that come to the facility for treatment (the cases a
 facility can report); ``clinical_incidence``, all clinical cases; ``prevalence``, the share infected at the end
 of the period; and ``eir``, infectious bites per person in the period.
@@ -223,17 +229,21 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     sh = _split(s["S"], {"infected": lam_h, "die": mu_h}, h)
     es = _split(s["ES"], {"on": k["liver"], "die": mu_h}, h)
     er = _split(s["ER"], {"on": k["liver"], "die": mu_h}, h)
-    c = _split(s["C"], {"on": k["recover_c"], "found": k["found"], "die": mu_h}, h)
+    # Care seeking this period: the odds of ``treatment_seeking`` times ``x["care"]`` (``care_trend``).
+    odds = k["treatment"] / (1 - k["treatment"]) * x["care"]
+    treatment = odds / (1 + odds)
+    found_rate = k["found"] * treatment
+    c = _split(s["C"], {"on": k["recover_c"], "found": found_rate, "die": mu_h}, h)
     t = _split(s["T"], {"on": k["recover_t"], "die": mu_h}, h)
     ts = _split(s["TS"], {"on": k["recover_t"], "die": mu_h}, h)  # treated in a first episode, without immunity
     a = _split(s["A"], {"on": k["recover_a"], "ill": k["superinfection"] * lam_h * k["clinical_immune"],
-                        "found": k["found"], "die": mu_h}, h)
+                        "found": found_rate, "die": mu_h}, h)
     r = _split(s["R"], {"wane": k["waning"], "infected": lam_h, "die": mu_h}, h)
     first_clinical = es["on"] * k["clinical_naive"] + er["on"] * k["clinical_immune"]
     asymptomatic = es["on"] + er["on"] - first_clinical
     clinical = first_clinical + a["ill"]  # with the episodes of carriers infected again
-    treated = clinical * k["treatment"]
-    treated_naive = es["on"] * k["clinical_naive"] * k["treatment"]
+    treated = clinical * treatment
+    treated_naive = es["on"] * k["clinical_naive"] * treatment
     untreated = clinical - treated
     found = a["found"] + c["found"]  # carriers and untreated cases tested and treated later
     deaths = sh["die"] + es["die"] + er["die"] + c["die"] + t["die"] + ts["die"] + a["die"] + r["die"]
@@ -296,7 +306,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "liver": 1 / p.per_facility("liver_stage_days"),
         "clinical_naive": p.per_facility("clinical_probability_naive"),
         "clinical_immune": p.per_facility("clinical_probability_immune"),
-        "treatment": p.per_facility("treatment_seeking"),
+        "treatment": jnp.clip(p.per_facility("treatment_seeking"), 1e-4, 1 - 1e-4),
         "recover_c": 1 / p.per_facility("untreated_clinical_days"),
         "recover_t": 1 / p.per_facility("treated_days"),
         "recover_a": 1 / p.per_facility("asymptomatic_days"),
@@ -306,7 +316,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "inf_t": p.per_facility("infectiousness_treated"),
         "inf_a": p.per_facility("infectiousness_asymptomatic"),
         "superinfection": p.per_facility("superinfection"),
-        "found": p.per_facility("carrier_treatment_per_year") / 365.25 * p.per_facility("treatment_seeking"),
+        "found": p.per_facility("carrier_treatment_per_year") / 365.25,
         "microscopy_a": p.per_facility("microscopy_detectable_asymptomatic"),
         "rdt_a": p.per_facility("rdt_detectable_asymptomatic"),
         "rdt_clear": 1 / p.per_facility("rdt_positive_days_after_treatment"),
@@ -358,6 +368,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     elapsed_years = jnp.asarray(ctx.elapsed_periods) / ctx.per_year
     trend = jnp.exp(elapsed_years[:, None] * p.per_facility("habitat_trend")[None, :])
     xs["capacity"] = capacity[None, :] * per_period("habitat") * jnp.exp(noise) * trend
+    # Slow change in care seeking (community health workers, fees, access): the odds change by this a year.
+    xs["care"] = jnp.exp(elapsed_years[:, None] * p.per_facility("care_trend")[None, :])
     xs["days"] = jnp.asarray(ctx.days)
 
     steps = ctx.steps_per_period

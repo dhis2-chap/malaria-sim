@@ -20,6 +20,7 @@ clinical_probability_immune: 0.15 # chance for a person with clinical immunity
 treatment_seeking:                # chance a clinical case is treated at the facility
   value: 0.6
   facility: {sd: 0.6, scale: logit, spatial_fraction: 0.3, range_km: 50.0}
+care_trend: 0.0                   # yearly change of the log odds of treatment_seeking
 untreated_clinical_days: 15.0     # until an untreated clinical case becomes asymptomatic
 treated_days: 5.0
 asymptomatic_days: 150.0
