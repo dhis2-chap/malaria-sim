@@ -37,7 +37,9 @@ rain-fed part follows instead a slow pool, with time constant ``slow_water_memor
 margins and irrigated fields that stay wet for weeks or months after the rain, beside puddles that dry in days.
 The two memories, the saturation, the permanent part and the slow share may each differ between places (a
 ``facility`` field in the priors), which gives places seasons of different length and sharpness under the
-same rain. Heavy rain also flushes larvae out of
+same rain. Adult mosquitoes die faster in dry air, which the temperature curves do not know (they were measured
+at high humidity): the death rate is multiplied by ``1 + dry_air_mortality * (1 - wetness)``, where wetness is the
+fast pool's saturation, standing in for humidity. With it the season ends when the rain does. Heavy rain also flushes larvae out of
 their habitat (Paaijmans et al. 2007; Kakamega and Uganda studies): in a period whose rain exceeds
 ``flushing_threshold_mm`` a month, the habitat is divided by ``1 + flushing * (rain / threshold - 1)``.
 ``habitat`` is relative (0-1); ``dynamics`` scales it by each facility's carrying capacity.
@@ -123,7 +125,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "larval_development_rate": curve(briere, "larval_development"),
         "parasite_development_rate": curve(briere, "parasite_development"),
         "vector_competence": jnp.clip(curve(quadratic, "vector_competence"), 0, 1),
-        "mosquito_mortality": -jnp.log(survival),
+        # Dry air kills adults: where the puddles are empty the death rate is up to 1 + dry_air_mortality times higher.
+        "mosquito_mortality": -jnp.log(survival) * (1 + p("dry_air_mortality") * (1 - fast)),
         "habitat": habitat,
     }
     return outputs, {"water": last, "slow_water": last_slow}

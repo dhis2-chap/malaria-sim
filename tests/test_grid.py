@@ -289,3 +289,12 @@ def test_water_memory_differing_between_places_gives_seasons_of_different_timing
 
     field = {"value": 10.0, "facility": {"sd": 1.0, "scale": "log", "spatial_fraction": 1.0, "range_km": 10.0}}
     assert timing_spread(water_memory_days=field) > 2 * timing_spread(water_memory_days=10.0)
+
+
+def test_dry_air_mortality_ends_the_season_sooner():
+    def late_share(**options):
+        simulated, _ = grid.run(covariates(days=730), priors(larval_capacity=0.6, **options), seed=1)
+        cases = simulated["incidence"].values[365:, 1:, 1:-1].sum(axis=(1, 2))
+        return cases[:120].sum() / cases.sum()  # January to April: after the rain of the test covariates
+
+    assert late_share(dry_air_mortality=1.0) < 0.7 * late_share(dry_air_mortality=0.0)
