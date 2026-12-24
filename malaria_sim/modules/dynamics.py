@@ -61,7 +61,7 @@ window may wrap the new year) the log odds are ``care_season`` higher, or lower:
 house to house looking for fever in the rainy season, or roads that the rain closes.
 
 **Exposure by season.** How much people are bitten can follow the calendar as well: in the months
-``exposure_season_first_month`` to ``exposure_season_last_month`` (the window may wrap the new year) the bites
+the ``exposure_season_months`` months from ``exposure_season_first_month`` (the window may wrap the new year) the bites
 that reach people are ``exp(exposure_season)`` times as many, for infection of people and of mosquitoes alike.
 People who spend evenings and nights in the fields at planting or harvest, or guard crops, are bitten more
 than the weather says, so the season of cases need not be the season the rain gives.
@@ -455,8 +455,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     in_season = jnp.where(first <= last, (months >= first) & (months <= last), (months >= first) | (months <= last))
     xs["care"] = xs["care"] * jnp.exp(in_season[:, None] * p.per_facility("care_season")[None, :])
     # People's exposure to bites can follow the calendar too (nights in the fields at planting or harvest).
-    first, last = p("exposure_season_first_month"), p("exposure_season_last_month")
-    exposed = jnp.where(first <= last, (months >= first) & (months <= last), (months >= first) | (months <= last))
+    exposed = jnp.mod(months - p("exposure_season_first_month"), 12) < p("exposure_season_months")
     xs["exposure"] = jnp.exp(exposed[:, None] * p.per_facility("exposure_season")[None, :])
     xs["days"] = jnp.asarray(ctx.days)
 

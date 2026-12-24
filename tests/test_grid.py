@@ -315,7 +315,7 @@ def test_exposure_season_raises_infection_in_and_after_its_months():
     inside = (slice(None), slice(1, None), slice(1, -1))
     c = covariates(days=730)
     before, _ = grid.run(c, priors(), seed=1)
-    after, _ = grid.run(c, priors(exposure_season=0.7, exposure_season_first_month=12, exposure_season_last_month=2), seed=1)
+    after, _ = grid.run(c, priors(exposure_season=0.7, exposure_season_first_month=12, exposure_season_months=3), seed=1)
     ratio = after["eir"].values[inside].sum(axis=(1, 2)) / before["eir"].values[inside].sum(axis=(1, 2))
     month = c["time"].dt.month.values
     second_year = np.arange(len(month)) >= 365
