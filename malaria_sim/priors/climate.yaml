@@ -31,6 +31,7 @@ habitat_half_saturation_mm: 150.0 # stored water at which rain-fed habitat is ha
 permanent_habitat: 0.05           # share of habitat that does not depend on rain
 slow_water_share: 0.0             # share of the rain-fed habitat that follows the slow pool (flood plains, fields)
 slow_water_memory_days: 60.0      # time constant of the slow pool
-dry_air_mortality: 0.0            # adult death rate is 1 + this times higher where the fast pool is empty (dry air)
+dry_air_mortality: 0.0            # adult death rate is 1 + this times higher with no recent rain (dry air)
+dry_air_rain_mm: 1.0              # recent rain, mm a day, at which that excess has fallen by e
 flushing: 0.0                     # strength of larval flushing by heavy rain; 0 means none
 flushing_threshold_mm: 300.0      # monthly rain above which flushing starts

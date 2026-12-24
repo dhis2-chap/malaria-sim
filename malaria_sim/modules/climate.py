@@ -38,8 +38,9 @@ margins and irrigated fields that stay wet for weeks or months after the rain, b
 The two memories, the saturation, the permanent part and the slow share may each differ between places (a
 ``facility`` field in the priors), which gives places seasons of different length and sharpness under the
 same rain. Adult mosquitoes die faster in dry air, which the temperature curves do not know (they were measured
-at high humidity): the death rate is multiplied by ``1 + dry_air_mortality * (1 - wetness)``, where wetness is the
-fast pool's saturation, standing in for humidity. With it the season ends when the rain does. Heavy rain also flushes larvae out of
+at high humidity): the death rate is multiplied by ``1 + dry_air_mortality * dryness``, where dryness is
+``exp(-rain / dry_air_rain_mm)`` of the recent rain in mm a day (the fast pool over its memory), standing in for
+humidity: 1 with no rain, near 0 from a few millimetres a day. With it the season ends when the rain does. Heavy rain also flushes larvae out of
 their habitat (Paaijmans et al. 2007; Kakamega and Uganda studies): in a period whose rain exceeds
 ``flushing_threshold_mm`` a month, the habitat is divided by ``1 + flushing * (rain / threshold - 1)``.
 ``habitat`` is relative (0-1); ``dynamics`` scales it by each facility's carrying capacity.
@@ -110,7 +111,10 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         pool, last = water_pool(rain_per_day, days, memory, initial)
         return pool / (pool + half), last
 
-    fast, last = filled(p.per_facility("water_memory_days"), "water")
+    memory = p.per_facility("water_memory_days")
+    fast, last = filled(memory, "water")
+    recent_rain = fast * half / (1 - fast) / memory[:, None]  # the fast pool in mm, over its memory: mm a day
+    dryness = jnp.exp(-recent_rain / p("dry_air_rain_mm"))
     slow_share = p.per_facility("slow_water_share")[:, None]
     slow, last_slow = filled(p.per_facility("slow_water_memory_days"), "slow_water")
     permanent = p.per_facility("permanent_habitat")[:, None]
@@ -125,8 +129,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "larval_development_rate": curve(briere, "larval_development"),
         "parasite_development_rate": curve(briere, "parasite_development"),
         "vector_competence": jnp.clip(curve(quadratic, "vector_competence"), 0, 1),
-        # Dry air kills adults: where the puddles are empty the death rate is up to 1 + dry_air_mortality times higher.
-        "mosquito_mortality": -jnp.log(survival) * (1 + p("dry_air_mortality") * (1 - fast)),
+        # Dry air kills adults: with no recent rain the death rate is 1 + dry_air_mortality times higher.
+        "mosquito_mortality": -jnp.log(survival) * (1 + p("dry_air_mortality") * dryness),
         "habitat": habitat,
     }
     return outputs, {"water": last, "slow_water": last_slow}
