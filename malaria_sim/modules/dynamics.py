@@ -56,6 +56,9 @@ how many cases are treated for the same transmission, and so how much prevalence
 reported, from year to year. Rwanda's surveyed prevalence fell twelve times from 2017 to 2023 while its
 reported cases fell seven times. It can also change at once: from ``care_step_after_years`` after the first period
 the log odds are ``care_step`` higher (a fee dropped, community case management opened to adults, a strike).
+And it can follow the calendar: in the months ``care_season_first_month`` to ``care_season_last_month`` (the
+window may wrap the new year) the log odds are ``care_season`` higher, or lower: health workers who go from
+house to house looking for fever in the rainy season, or roads that the rain closes.
 
 **Age groups** (``age_groups`` 1; off by default). People are then held in three groups: under five, 5 to 14,
 and 15 and over, each with all the compartments above (as shares of the whole population). Children are
@@ -441,6 +444,9 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     # Slow change in care seeking (community health workers, fees, access): the odds change by this a year.
     xs["care"] = jnp.exp(elapsed_years[:, None] * p.per_facility("care_trend")[None, :]
                          + (elapsed_years[:, None] >= p("care_step_after_years")) * p.per_facility("care_step")[None, :])
+    months, first, last = jnp.asarray(ctx.months), p("care_season_first_month"), p("care_season_last_month")
+    in_season = jnp.where(first <= last, (months >= first) & (months <= last), (months >= first) | (months <= last))
+    xs["care"] = xs["care"] * jnp.exp(in_season[:, None] * p.per_facility("care_season")[None, :])
     xs["days"] = jnp.asarray(ctx.days)
 
     steps = ctx.steps_per_period

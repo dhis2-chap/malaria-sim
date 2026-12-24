@@ -298,3 +298,14 @@ def test_dry_air_mortality_ends_the_season_sooner():
         return cases[:120].sum() / cases.sum()  # January to April: after the rain of the test covariates
 
     assert late_share(dry_air_mortality=1.0) < 0.7 * late_share(dry_air_mortality=0.0)
+
+
+def test_care_season_raises_treated_cases_in_its_months_only():
+    inside = (slice(None), slice(1, None), slice(1, -1))
+    c = covariates(days=730)
+    before, _ = grid.run(c, priors(treatment_seeking=0.3), seed=1)
+    after, _ = grid.run(c, priors(treatment_seeking=0.3, care_season=1.5, care_season_first_month=7, care_season_last_month=9), seed=1)
+    ratio = after["incidence"].values[inside].sum(axis=(1, 2)) / before["incidence"].values[inside].sum(axis=(1, 2))
+    month = c["time"].dt.month.values
+    assert ratio[(month >= 7) & (month <= 9)].mean() > 1.3
+    assert ratio[(month >= 3) & (month <= 5)].mean() < 1.1  # outside them no more are treated (fewer carriers, if anything)
