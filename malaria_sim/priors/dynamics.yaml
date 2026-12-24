@@ -26,6 +26,9 @@ care_step_after_years: 0.0        # years after the first period when it happens
 care_season: 0.0                  # change of the log odds of treatment_seeking in the months below, every year
 care_season_first_month: 7.0
 care_season_last_month: 11.0
+exposure_season: 0.0              # log of how many times more bites reach people in the months below (field work)
+exposure_season_first_month: 12.0
+exposure_season_last_month: 2.0
 untreated_clinical_days: 15.0     # until an untreated clinical case becomes asymptomatic
 treated_days: 5.0
 asymptomatic_days: 150.0

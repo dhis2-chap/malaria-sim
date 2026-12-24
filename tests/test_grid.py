@@ -309,3 +309,15 @@ def test_care_season_raises_treated_cases_in_its_months_only():
     month = c["time"].dt.month.values
     assert ratio[(month >= 7) & (month <= 9)].mean() > 1.3
     assert ratio[(month >= 3) & (month <= 5)].mean() < 1.1  # outside them no more are treated (fewer carriers, if anything)
+
+
+def test_exposure_season_raises_infection_in_and_after_its_months():
+    inside = (slice(None), slice(1, None), slice(1, -1))
+    c = covariates(days=730)
+    before, _ = grid.run(c, priors(), seed=1)
+    after, _ = grid.run(c, priors(exposure_season=0.7, exposure_season_first_month=12, exposure_season_last_month=2), seed=1)
+    ratio = after["eir"].values[inside].sum(axis=(1, 2)) / before["eir"].values[inside].sum(axis=(1, 2))
+    month = c["time"].dt.month.values
+    second_year = np.arange(len(month)) >= 365
+    assert ratio[second_year & ((month == 12) | (month <= 2))].mean() > 1.5
+    assert ratio[second_year & (month >= 6) & (month <= 9)].mean() < ratio[second_year & ((month == 12) | (month <= 2))].mean()

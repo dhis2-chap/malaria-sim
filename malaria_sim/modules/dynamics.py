@@ -60,6 +60,13 @@ And it can follow the calendar: in the months ``care_season_first_month`` to ``c
 window may wrap the new year) the log odds are ``care_season`` higher, or lower: health workers who go from
 house to house looking for fever in the rainy season, or roads that the rain closes.
 
+**Exposure by season.** How much people are bitten can follow the calendar as well: in the months
+``exposure_season_first_month`` to ``exposure_season_last_month`` (the window may wrap the new year) the bites
+that reach people are ``exp(exposure_season)`` times as many, for infection of people and of mosquitoes alike.
+People who spend evenings and nights in the fields at planting or harvest, or guard crops, are bitten more
+than the weather says, so the season of cases need not be the season the rain gives.
+``exposure_season`` may differ between places and is 0 by default.
+
 **Age groups** (``age_groups`` 1; off by default). People are then held in three groups: under five, 5 to 14,
 and 15 and over, each with all the compartments above (as shares of the whole population). Children are
 born susceptible into the first group and move up at 1/5 and 1/10 a year; only the oldest group dies, at the
@@ -237,8 +244,8 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     mu_v = x["mosquito_mortality"] * x["mosquito_mortality_multiplier"]
     # ``k["bites"]`` is each age group's bites relative to the mean person (1.0 without age groups).
     infectious = _all_ages(k["bites"] * (k["inf_c"] * s["C"] + k["inf_t"] * (s["T"] + s["TS"]) + k["inf_a"] * s["A"]))
-    lam_v = bite * x["vector_competence"] * infectious
-    local = bite * k["b"] * s["Iv"] * (1 - x["infection_protection"])
+    lam_v = bite * x["exposure"] * x["vector_competence"] * infectious
+    local = bite * x["exposure"] * k["b"] * s["Iv"] * (1 - x["infection_protection"])
     away = k["travel"](local)
     pooled = k["national"](local)  # where long-distance travellers go, by population and distance
     lam_h = ((1 - k["mobility"] - k["national_travel"]) * local + k["mobility"] * away
@@ -447,6 +454,10 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     months, first, last = jnp.asarray(ctx.months), p("care_season_first_month"), p("care_season_last_month")
     in_season = jnp.where(first <= last, (months >= first) & (months <= last), (months >= first) | (months <= last))
     xs["care"] = xs["care"] * jnp.exp(in_season[:, None] * p.per_facility("care_season")[None, :])
+    # People's exposure to bites can follow the calendar too (nights in the fields at planting or harvest).
+    first, last = p("exposure_season_first_month"), p("exposure_season_last_month")
+    exposed = jnp.where(first <= last, (months >= first) & (months <= last), (months >= first) | (months <= last))
+    xs["exposure"] = jnp.exp(exposed[:, None] * p.per_facility("exposure_season")[None, :])
     xs["days"] = jnp.asarray(ctx.days)
 
     steps = ctx.steps_per_period
