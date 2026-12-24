@@ -34,7 +34,10 @@ published fits (Mordecai et al. 2013, Table 1 and Appendix S1) before the simula
 Rainfall fills a pool of standing water that drains with time constant ``water_memory_days``; the larval
 habitat is a permanent part plus a part that saturates with the pool. A share ``slow_water_share`` of that
 rain-fed part follows instead a slow pool, with time constant ``slow_water_memory_days``: flood plains, river
-margins and irrigated fields that stay wet for weeks or months after the rain, beside puddles that dry in days. Heavy rain also flushes larvae out of
+margins and irrigated fields that stay wet for weeks or months after the rain, beside puddles that dry in days.
+The two memories, the saturation, the permanent part and the slow share may each differ between places (a
+``facility`` field in the priors), which gives places seasons of different length and sharpness under the
+same rain. Heavy rain also flushes larvae out of
 their habitat (Paaijmans et al. 2007; Kakamega and Uganda studies): in a period whose rain exceeds
 ``flushing_threshold_mm`` a month, the habitat is divided by ``1 + flushing * (rain / threshold - 1)``.
 ``habitat`` is relative (0-1); ``dynamics`` scales it by each facility's carrying capacity.
@@ -96,17 +99,19 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
 
     days = jnp.asarray(ctx.days)
     rain_per_day = jnp.asarray(ctx.data["rainfall"]) / days[None, :]
-    half = p("habitat_half_saturation_mm")
+    # What shapes the season may differ between places (puddles on sand, flood plains, irrigated fields), so each
+    # is read per place; given as one value it is the same everywhere.
+    half = p.per_facility("habitat_half_saturation_mm")[:, None]
 
     def filled(memory, key):
         initial = state[key] if state and key in state else rain_per_day[:, : ctx.first_year].mean(axis=1) * memory
         pool, last = water_pool(rain_per_day, days, memory, initial)
         return pool / (pool + half), last
 
-    fast, last = filled(p("water_memory_days"), "water")
-    slow_share = p("slow_water_share")
-    slow, last_slow = filled(p("slow_water_memory_days"), "slow_water")
-    permanent = p("permanent_habitat")
+    fast, last = filled(p.per_facility("water_memory_days"), "water")
+    slow_share = p.per_facility("slow_water_share")[:, None]
+    slow, last_slow = filled(p.per_facility("slow_water_memory_days"), "slow_water")
+    permanent = p.per_facility("permanent_habitat")[:, None]
     habitat = permanent + (1 - permanent) * ((1 - slow_share) * fast + slow_share * slow)
     excess = jnp.maximum(rain_per_day * 30.4 / p("flushing_threshold_mm") - 1, 0)
     habitat = habitat / (1 + p("flushing") * excess)

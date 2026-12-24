@@ -278,3 +278,14 @@ def test_care_step_raises_treated_cases_from_its_year():
     ratio = after["incidence"].values[inside].sum(axis=(1, 2)) / before["incidence"].values[inside].sum(axis=(1, 2))
     np.testing.assert_allclose(ratio[:360], 1.0, rtol=1e-3)
     assert ratio[400:].mean() > 1.3
+
+
+def test_water_memory_differing_between_places_gives_seasons_of_different_timing():
+    def timing_spread(**options):
+        simulated, _ = grid.run(covariates(days=730), priors(**options), seed=1)
+        cases = simulated["incidence"].values[365:, 1:, 1:-1].reshape(365, -1)
+        centre = (np.arange(365)[:, None] * cases).sum(axis=0) / cases.sum(axis=0)  # mean day of a case, per cell
+        return centre.std()
+
+    field = {"value": 10.0, "facility": {"sd": 1.0, "scale": "log", "spatial_fraction": 1.0, "range_km": 10.0}}
+    assert timing_spread(water_memory_days=field) > 2 * timing_spread(water_memory_days=10.0)
