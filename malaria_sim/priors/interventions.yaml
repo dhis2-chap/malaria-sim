@@ -17,6 +17,12 @@ irs_priority:                     # which locations are sprayed first; only the 
   value: 0.0
   facility: {sd: 1.0, scale: identity, spatial_fraction: 0.8, range_km: 50.0}
 irs_round_months: [2, 9]          # months of the spray rounds each year
+irs_round_delay:                  # months a place's rounds come late
+  value: 0.0
+  facility: {sd: 0.0, scale: identity, spatial_fraction: 1.0, range_km: 80.0}
+irs_change_year: 0                # year from which the rounds move and the product changes; 0 means never
+irs_round_months_after: [2, 9]    # months of the rounds from that year
+irs_effect_after: 1.0             # effect of the product used from that year, relative to the one before
 irs_coverage: 0.9                 # share of houses sprayed in a round
 irs_decay_months: 4.0             # time constant of the insecticide's decay on the walls
 irs_mortality_increase: 2.0       # rise in mosquito mortality at full effect (kills resting mosquitoes)

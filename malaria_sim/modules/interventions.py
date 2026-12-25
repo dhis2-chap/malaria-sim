@@ -13,7 +13,10 @@
   most malarious areas). The
   programme rolls out from ``irs_start_year`` (0 means none): the location with the highest priority starts that
   year and the lowest-priority sprayed one ``irs_rollout_years`` later. Spraying ends for all after
-  ``irs_stop_year`` (0 means never). Each year has a spray round in each of ``irs_round_months``, reaching a
+  ``irs_stop_year`` (0 means never). Each year has a spray round in each of ``irs_round_months``, later by
+  ``irs_round_delay`` months where a place's rounds are delayed; from ``irs_change_year`` (0 means never) the
+  rounds are in ``irs_round_months_after`` and have ``irs_effect_after`` times the effect (programmes move
+  their rounds and change insecticide, and products differ widely). A round reaches a
   share ``irs_coverage`` of houses (or the location's ``irs_coverage`` covariate when the data has one, which
   also scales where spraying reaches at all); the insecticide's effect then decays with time constant
   ``irs_decay_months``. At full effect mosquito mortality rises by ``irs_mortality_increase`` times and biting
@@ -85,12 +88,22 @@ def irs_effect(ctx: Context, p: Params) -> jnp.ndarray:
     stop = jnp.where(p("irs_stop_year") > 0, p("irs_stop_year") + 1.0, jnp.inf)
 
     years = jnp.asarray(ctx.decimal_years)[None, :]
-    month = jnp.mod(years, 1.0) * 12 + 1  # 1.0 on 1 January
-    rounds = jnp.atleast_1d(jnp.asarray(p("irs_round_months"), dtype=float))
-    months_since = jnp.min(jnp.mod(month[..., None] - rounds, 12.0), axis=-1)  # since the latest round month
-    last_round = years - months_since / 12
-    active = sprayed[:, None] & (p("irs_start_year") > 0) & (last_round >= start[:, None]) & (last_round < stop)
-    return jnp.where(active, p("irs_coverage") * jnp.exp(-months_since / p("irs_decay_months")), 0.0)
+    # A place's rounds may come later than planned (funds, logistics), by irs_round_delay months.
+    month = jnp.mod(years, 1.0) * 12 + 1 - p.per_facility("irs_round_delay")[:, None]  # 1.0 on 1 January
+    change = jnp.where(p("irs_change_year") > 0, p("irs_change_year"), jnp.inf)
+
+    def effect(round_months, first, end, strength):
+        rounds = jnp.atleast_1d(jnp.asarray(round_months, dtype=float))
+        months_since = jnp.min(jnp.mod(month[..., None] - rounds, 12.0), axis=-1)  # since the latest round month
+        last_round = years - months_since / 12
+        active = (sprayed[:, None] & (p("irs_start_year") > 0) & (last_round >= jnp.maximum(start[:, None], first))
+                  & (last_round < jnp.minimum(stop, end)))
+        return jnp.where(active, strength * p("irs_coverage") * jnp.exp(-months_since / p("irs_decay_months")), 0.0)
+
+    # From irs_change_year the programme sprays in other months and with another product (irs_effect_after
+    # times the effect). What is left of the last round before the change is dropped; it is small by then.
+    return jnp.maximum(effect(p("irs_round_months"), -jnp.inf, change, 1.0),
+                       effect(p("irs_round_months_after"), change, jnp.inf, p("irs_effect_after")))
 
 
 def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict, dict]:

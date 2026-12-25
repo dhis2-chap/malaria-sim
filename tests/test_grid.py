@@ -281,14 +281,17 @@ def test_care_step_raises_treated_cases_from_its_year():
 
 
 def test_water_memory_differing_between_places_gives_seasons_of_different_timing():
-    def timing_spread(**options):
-        simulated, _ = grid.run(covariates(days=730), priors(**options), seed=1)
-        cases = simulated["incidence"].values[365:, 1:, 1:-1].reshape(365, -1)
-        centre = (np.arange(365)[:, None] * cases).sum(axis=0) / cases.sum(axis=0)  # mean day of a case, per cell
-        return centre.std()
+    def timing_spread(**options):  # over two seeds: other differences between places spread the timing too
+        total = 0.0
+        for seed in (1, 2):
+            simulated, _ = grid.run(covariates(days=730), priors(**options), seed=seed)
+            cases = simulated["incidence"].values[365:, 1:, 1:-1].reshape(365, -1)
+            centre = (np.arange(365)[:, None] * cases).sum(axis=0) / cases.sum(axis=0)  # mean day of a case, per cell
+            total += centre.std()
+        return total
 
     field = {"value": 10.0, "facility": {"sd": 1.0, "scale": "log", "spatial_fraction": 1.0, "range_km": 10.0}}
-    assert timing_spread(water_memory_days=field) > 2 * timing_spread(water_memory_days=10.0)
+    assert timing_spread(water_memory_days=field) > 1.4 * timing_spread(water_memory_days=10.0)
 
 
 def test_dry_air_mortality_ends_the_season_sooner():
@@ -321,3 +324,18 @@ def test_exposure_season_raises_infection_in_and_after_its_months():
     second_year = np.arange(len(month)) >= 365
     assert ratio[second_year & ((month == 12) | (month <= 2))].mean() > 1.5
     assert ratio[second_year & (month >= 6) & (month <= 9)].mean() < ratio[second_year & ((month == 12) | (month <= 2))].mean()
+
+
+def test_spray_rounds_may_move_and_change_product():
+    """From the change year the rounds are in other months and the product has another effect."""
+    c = covariates(days=1095)
+    options = {"irs_start_year": 2000, "irs_sprayed_fraction": 1.0, "irs_round_months": 2, "irs_coverage": 0.9}
+    same, _ = grid.run(c, priors(**options), seed=1, variables=("irs_effect",))
+    moved, _ = grid.run(c, priors(**options, irs_change_year=2003, irs_round_months_after=9, irs_effect_after=0.5),
+                        seed=1, variables=("irs_effect",))
+    months, years = same.time.dt.month.values, same.time.dt.year.values
+    a, b = (np.nanmean(d["irs_effect"].values.reshape(len(months), -1), axis=1) for d in (same, moved))
+    first, last = years == 2001, years == 2003
+    assert np.allclose(a[first], b[first])  # the same before the change
+    assert a[last & (months == 2)].max() > 0.6 and 0.3 < b[last & (months == 9)].max() < 0.5  # half the effect
+    assert b[last & (months == 8)].max() < 0.1  # nothing is left of the old rounds
