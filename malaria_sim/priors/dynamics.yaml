@@ -26,6 +26,8 @@ care_step_after_years: 0.0        # years after the first period when it happens
 care_season: 0.0                  # change of the log odds of treatment_seeking in the months below, every year
 care_season_first_month: 7.0
 care_season_last_month: 11.0
+care_season_after_years: 0.0      # years after the first period from which the seasonal change holds
+care_season_years: 0.0            # for how many years; 0: for good
 exposure_season: 0.0              # log of how many times more bites reach people in the months below (field work)
 exposure_season_first_month: 12.0
 exposure_season_months: 3.0       # length of that window
@@ -36,6 +38,8 @@ carrier_treatment_per_year: 0.0   # times a year a carrier or untreated case is 
 age_groups: 0.0                   # 1: people in three age groups (under five, 5 to 14, 15 and over); see the module
 under_five_share: 0.16            # share of people under five (5 to 14 are twice that)
 child_biting: 0.45                # bites of a child under five relative to an adult's (5 to 14: halfway)
+travel_under_five: 1.0            # long trips (national_travel, imported) of a child under five relative to an adult's
+travel_school_age: 1.0            # and of a child of 5 to 14
 child_care_odds: 1.0              # odds of treatment for a child under five relative to others
 child_susceptibility: 0.0         # how far a child's chance of illness when immune is towards the naive one (5 to 14: half)
 adult_detectability: 1.0          # an asymptomatic adult's infection found by a test, relative to a child's

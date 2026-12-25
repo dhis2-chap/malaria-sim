@@ -58,7 +58,8 @@ reported cases fell seven times. It can also change at once: from ``care_step_af
 the log odds are ``care_step`` higher (a fee dropped, community case management opened to adults, a strike).
 And it can follow the calendar: in the months ``care_season_first_month`` to ``care_season_last_month`` (the
 window may wrap the new year) the log odds are ``care_season`` higher, or lower: health workers who go from
-house to house looking for fever in the rainy season, or roads that the rain closes.
+house to house looking for fever in the rainy season, or roads that the rain closes. It may hold for some years only:
+from ``care_season_after_years`` after the first period, for ``care_season_years`` years (0: for good).
 
 **Exposure by season.** How much people are bitten can follow the calendar as well: in the months
 the ``exposure_season_months`` months from ``exposure_season_first_month`` (the window may wrap the new year) the bites
@@ -71,10 +72,14 @@ than the weather says, so the season of cases need not be the season the rain gi
 and 15 and over, each with all the compartments above (as shares of the whole population). Children are
 born susceptible into the first group and move up at 1/5 and 1/10 a year; only the oldest group dies, at the
 rate that keeps the groups' sizes constant (``under_five_share`` of the people are under five, twice that are
-5 to 14). The groups differ in four ways, each a parameter:
+5 to 14). The groups differ in five ways, each a parameter:
 
 - *bites*: a small child gets ``child_biting`` times the bites of an adult (body surface), a child of 5 to 14
   halfway between; the bites are shared out so that their total is unchanged;
+- *travel*: a small child makes ``travel_under_five`` times the long trips of an adult and a child of 5 to 14
+  ``travel_school_age`` times (shared out so that ``national_travel`` and ``imported_per_1000_per_year`` stay those of
+  the mean person), so where there is little local transmission the cases can be adults' while surveys of small
+  children find nothing;
 - *care*: the odds that a small child's fever is treated are ``child_care_odds`` times those of others;
 - *immunity*: a child with clinical immunity still falls ill more often than an adult: with probability
   ``clinical_probability_immune`` plus ``child_susceptibility`` of the way to ``clinical_probability_naive``
@@ -138,7 +143,7 @@ INPUTS = (
     "smc_child_protection",
 )
 OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt",
-           "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5")
+           "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5", "infections_away_share")
 PEOPLE = ("S", "ES", "ER", "C", "T", "TS", "A", "R", "H")  # held per age group when there are age groups
 AGE_OUT = (1 / 5, 1 / 10, 0.0)  # a year: the rate of moving up from under five, from 5 to 14, and from 15 and over
 
@@ -248,8 +253,11 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     local = bite * x["exposure"] * k["b"] * s["Iv"] * (1 - x["infection_protection"])
     away = k["travel"](local)
     pooled = k["national"](local)  # where long-distance travellers go, by population and distance
-    lam_h = ((1 - k["mobility"] - k["national_travel"]) * local + k["mobility"] * away
-             + k["national_travel"] * pooled + k["imported"]) * k["bites"]
+    # ``k["travels"]`` is each age group's long-distance travel relative to the mean person (1.0 without age
+    # groups): where children stay at home, infections caught elsewhere are adults' infections.
+    travelling = jnp.minimum(k["national_travel"] * k["travels"], 1 - k["mobility"])
+    lam_away = (travelling * pooled + k["imported"] * k["travels"]) * k["bites"]
+    lam_h = ((1 - k["mobility"] - travelling) * local + k["mobility"] * away) * k["bites"] + lam_away
 
     # Larvae: eggs in; development and density-dependent death out (exact for constant inflow over the step).
     survival = jnp.clip(x["larval_survival"], 1e-3, 1.0)
@@ -320,7 +328,9 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
             up = _leave(new[name], k["age_out"], h)
             new[name] = new[name] - up + jnp.concatenate([jnp.zeros_like(up[:1]), up[:-1]])
     all_treated = treated + found
+    at_risk = s["S"] + s["R"]
     flows = {"treated": _all_ages(all_treated), "clinical": _all_ages(clinical), "bites": bite * s["Iv"] * h,
+             "infected": _all_ages(lam_h * at_risk) * h, "infected_away": _all_ages(lam_away * at_risk) * h,
              "treated_u5": all_treated[0] if all_treated.ndim == 2 else jnp.zeros_like(all_treated)}
     return new, flows
 
@@ -338,6 +348,7 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
 
         zeros = jnp.zeros_like(s["Iv"])
         s, acc = jax.lax.fori_loop(0, steps, body, (s, {"treated": zeros, "clinical": zeros, "bites": zeros,
+                                                        "infected": zeros, "infected_away": zeros,
                                                         "treated_u5": zeros}))
         patent = s["C"] + s["T"] + s["TS"]
         slide = patent + k["microscopy_a"] * k["detectability"] * s["A"]
@@ -389,16 +400,18 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "national_travel": p.per_facility("national_travel"),
         "national": _national(ctx, p("national_travel_range_km")),
         # Without age groups: one kind of person, and whoever dies is born again.
-        "bites": 1.0, "care_odds": 1.0, "susceptibility": 0.0, "detectability": 1.0, "born": 1.0,
+        "bites": 1.0, "travels": 1.0, "care_odds": 1.0, "susceptibility": 0.0, "detectability": 1.0, "born": 1.0,
     }
     aged = bool(float(p("age_groups")))
     if aged:
         share = age_shares(p("under_five_share"))
         column = lambda values: jnp.stack([jnp.asarray(v, dtype=float) for v in values])[:, None]  # noqa: E731
         bites = jnp.stack([p("child_biting"), (1 + p("child_biting")) / 2, 1.0])
+        travels = jnp.stack([p("travel_under_five"), p("travel_school_age"), 1.0])
         k |= {
             "share": share[:, None],
             "bites": (bites / (share * bites).sum())[:, None],
+            "travels": (travels / (share * travels).sum())[:, None],
             "care_odds": column([p("child_care_odds"), 1.0, 1.0]),
             "susceptibility": column([p("child_susceptibility"), p("child_susceptibility") / 2, 0.0]),
             "detectability": column([1.0, 1.0, p("adult_detectability")]),
@@ -453,7 +466,10 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
                          + (elapsed_years[:, None] >= p("care_step_after_years")) * p.per_facility("care_step")[None, :])
     months, first, last = jnp.asarray(ctx.months), p("care_season_first_month"), p("care_season_last_month")
     in_season = jnp.where(first <= last, (months >= first) & (months <= last), (months >= first) | (months <= last))
-    xs["care"] = xs["care"] * jnp.exp(in_season[:, None] * p.per_facility("care_season")[None, :])
+    # The seasonal change may hold for some years only (a programme of house-to-house sweeps that starts or ends).
+    since = elapsed_years - p("care_season_after_years")
+    in_years = (since >= 0) & ((p("care_season_years") <= 0) | (since < p("care_season_years")))
+    xs["care"] = xs["care"] * jnp.exp((in_season & in_years)[:, None] * p.per_facility("care_season")[None, :])
     # People's exposure to bites can follow the calendar too (nights in the fields at planting or harvest).
     exposed = jnp.mod(months - p("exposure_season_first_month"), 12) < p("exposure_season_months")
     xs["exposure"] = jnp.exp(exposed[:, None] * p.per_facility("exposure_season")[None, :])
@@ -493,5 +509,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "prevalence_microscopy": out["prevalence_microscopy"].T,
         "prevalence_rdt": out["prevalence_rdt"].T,
         "eir": out["bites"].T,
+        # Of the period's new infections, the share caught on long trips or abroad: what a case investigation
+        # that asks for travel would find (0 where nobody was infected).
+        "infections_away_share": (out["infected_away"] / jnp.maximum(out["infected"], 1e-12)).T,
     }
     return outputs, {**final, "noise": last_noise}

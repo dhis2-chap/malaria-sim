@@ -357,3 +357,39 @@ def test_spray_rounds_may_move_and_change_product():
     assert np.allclose(a[first], b[first])  # the same before the change
     assert a[last & (months == 2)].max() > 0.6 and 0.3 < b[last & (months == 9)].max() < 0.5  # half the effect
     assert b[last & (months == 8)].max() < 0.1  # nothing is left of the old rounds
+
+
+def test_long_trips_are_adults_where_children_stay_at_home():
+    """In a cool place with no transmission of its own, cases come from travel; with children at home they are
+    adults' cases, and the share of infections caught away is near one there."""
+    c = covariates(days=730)
+    cold = c["mean_temperature"].values.copy()
+    cold[:, :3] = 12.0  # the north of the grid has no transmission of its own
+    c = c.assign(mean_temperature=(("time", "y", "x"), cold))
+    names = ("incidence", "incidence_u5", "infections_away_share", "prevalence_microscopy_u5")
+
+    def run(**options):
+        simulated, _ = grid.run(c, priors(age_groups=1, national_travel=0.2, larval_capacity=0.6, indoor_buffering=0.0, **options),
+                                seed=1, variables=names)
+        north = (slice(365, None), slice(1, 3), slice(1, -1))
+        cases, small = (float(simulated[n].values[north].sum()) for n in names[:2])
+        return cases, small / cases, float(simulated[names[2]].values[north].mean()), float(simulated[names[3]].values[north].mean())
+
+    cases, share_small, away, slide = run()
+    cases_home, share_small_home, away_home, slide_home = run(travel_under_five=0.0, travel_school_age=0.3)
+    assert cases > 0 and away > 0.9 and away_home > 0.9
+    assert share_small_home < 0.2 * share_small and slide_home < 0.2 * slide
+    assert cases_home > 0.5 * cases  # the adults travel the more
+
+
+def test_care_season_may_hold_for_some_years_only():
+    inside = (slice(None), slice(1, None), slice(1, -1))
+    c = covariates(days=1095)
+    season = dict(treatment_seeking=0.3, care_season=1.5, care_season_first_month=7, care_season_last_month=9)
+    before, _ = grid.run(c, priors(treatment_seeking=0.3), seed=1)
+    after, _ = grid.run(c, priors(**season, care_season_after_years=1, care_season_years=1), seed=1)
+    ratio = after["incidence"].values[inside].sum(axis=(1, 2)) / before["incidence"].values[inside].sum(axis=(1, 2))
+    month, year = c["time"].dt.month.values, np.arange(1095) // 365
+    in_months = (month >= 7) & (month <= 9)
+    assert ratio[in_months & (year == 1)].mean() > 1.3
+    assert abs(ratio[in_months & (year == 0)].mean() - 1) < 0.02 and ratio[in_months & (year == 2)].mean() < 1.1
