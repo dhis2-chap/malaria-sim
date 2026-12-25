@@ -76,7 +76,8 @@ def context(covariates: xr.Dataset, period_offset: int = 0, min_population: floa
         raise ValueError("no cell has both people and complete climate data")
     times = pd.DatetimeIndex(covariates["time"].values)
     n_days = len(times)
-    data = {name: covariates[name].values[:, rows, cols].T.astype(float) for name in ("rainfall", "mean_temperature")}
+    data = {name: covariates[name].values[:, rows, cols].T.astype(float)
+            for name in ("rainfall", "mean_temperature", "relative_humidity") if name in covariates}  # humidity may be absent
     for name in ("population",) + STATIC:
         if name in covariates:  # constant in time: a broadcast view, not a copy
             data[name] = np.broadcast_to(covariates[name].values[rows, cols].astype(float)[:, None], (len(rows), n_days))

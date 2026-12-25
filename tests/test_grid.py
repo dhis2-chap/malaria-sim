@@ -303,6 +303,24 @@ def test_dry_air_mortality_ends_the_season_sooner():
     assert late_share(dry_air_mortality=1.0) < 0.7 * late_share(dry_air_mortality=0.0)
 
 
+def test_dry_air_read_from_humidity_where_the_data_has_it():
+    assert abs(rasters.relative_humidity(30.0, 30.0) - 1.0) < 1e-9 and 0.25 < rasters.relative_humidity(30.0, 10.0) < 0.32
+    c = covariates(days=730)
+    t = np.arange(730)[:, None, None]
+    humid = 0.5 + 0.35 * np.sin(2 * np.pi * (t - 150) / 365.25) + np.zeros((1, c.sizes["y"], c.sizes["x"]))  # with the rain
+    always = np.full(humid.shape, 0.9)
+
+    def late_share(humidity, **options):
+        data = c.assign(relative_humidity=(("time", "y", "x"), humidity.astype(np.float32)))
+        simulated, _ = grid.run(data, priors(larval_capacity=0.6, dry_air_mortality=1.0, **options), seed=1)
+        cases = simulated["incidence"].values[365:, 1:, 1:-1].sum(axis=(1, 2))
+        return cases[:120].sum() / cases.sum()
+
+    # Air that stays humid after the rain keeps the mosquitoes, if the dryness is read from humidity:
+    assert late_share(always, dry_air_from_humidity=1.0) > 1.3 * late_share(humid, dry_air_from_humidity=1.0)
+    assert abs(late_share(always, dry_air_from_humidity=0.0) - late_share(humid, dry_air_from_humidity=0.0)) < 1e-6
+
+
 def test_care_season_raises_treated_cases_in_its_months_only():
     inside = (slice(None), slice(1, None), slice(1, -1))
     c = covariates(days=730)

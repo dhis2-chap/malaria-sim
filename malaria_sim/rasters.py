@@ -69,6 +69,15 @@ def cell_km(y: np.ndarray, dy: float, dx: float) -> tuple[float, float]:
     return dy * KM_PER_DEGREE, dx * KM_PER_DEGREE * float(np.cos(np.deg2rad(np.mean(y))))
 
 
+def relative_humidity(temperature: np.ndarray, dew_point: np.ndarray) -> np.ndarray:
+    """Relative humidity as a share (0 to 1) from air temperature and dew point in degrees C (Magnus formula).
+    From daily means it is a little above the mean of the day's humidity."""
+    def vapour(t):
+        return np.exp(17.625 * t / (243.04 + t))
+
+    return np.clip(vapour(np.asarray(dew_point, dtype=float)) / vapour(np.asarray(temperature, dtype=float)), 0.0, 1.0)
+
+
 def fill_nearest(values: np.ndarray, max_steps: int = 50) -> np.ndarray:
     """Fill cells that are missing at every time with the mean of their filled neighbours, growing outward one
     cell a step, so a missing cell takes the value of the nearest cells that have one. ``values`` is (..., y, x)."""

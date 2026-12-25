@@ -40,7 +40,12 @@ The two memories, the saturation, the permanent part and the slow share may each
 same rain. Adult mosquitoes die faster in dry air, which the temperature curves do not know (they were measured
 at high humidity): the death rate is multiplied by ``1 + dry_air_mortality * dryness``, where dryness is
 ``exp(-rain / dry_air_rain_mm)`` of the recent rain in mm a day (the fast pool over its memory), standing in for
-humidity: 1 with no rain, near 0 from a few millimetres a day. With it the season ends when the rain does. Heavy rain also flushes larvae out of
+humidity: 1 with no rain, near 0 from a few millimetres a day. With it the season ends when the rain does. Where
+the data has ``relative_humidity`` (a share, 0 to 1), a part ``dry_air_from_humidity`` of the dryness is read from
+it instead: ``sigmoid((dry_air_humidity - humidity) / dry_air_humidity_width)``, a half at ``dry_air_humidity``
+(survival of Anopheles falls off below about half saturation: Bayoh 2001; Yamana and Eltahir 2013). The part is
+a parameter because humid air without rain (coasts, lake shores, the weeks after the rains) and rain in dry air
+differ in which of the two says more. Heavy rain also flushes larvae out of
 their habitat (Paaijmans et al. 2007; Kakamega and Uganda studies): in a period whose rain exceeds
 ``flushing_threshold_mm`` a month, the habitat is divided by ``1 + flushing * (rain / threshold - 1)``.
 ``habitat`` is relative (0-1); ``dynamics`` scales it by each facility's carrying capacity.
@@ -115,6 +120,11 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     fast, last = filled(memory, "water")
     recent_rain = fast * half / (1 - fast) / memory[:, None]  # the fast pool in mm, over its memory: mm a day
     dryness = jnp.exp(-recent_rain / p("dry_air_rain_mm"))
+    if "relative_humidity" in ctx.data:
+        humidity = jnp.asarray(ctx.data["relative_humidity"])
+        dry_air = jax.nn.sigmoid((p("dry_air_humidity") - humidity) / p("dry_air_humidity_width"))
+        part = p("dry_air_from_humidity")
+        dryness = (1 - part) * dryness + part * dry_air
     slow_share = p.per_facility("slow_water_share")[:, None]
     slow, last_slow = filled(p.per_facility("slow_water_memory_days"), "slow_water")
     permanent = p.per_facility("permanent_habitat")[:, None]

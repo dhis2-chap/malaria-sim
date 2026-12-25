@@ -33,5 +33,8 @@ slow_water_share: 0.0             # share of the rain-fed habitat that follows t
 slow_water_memory_days: 60.0      # time constant of the slow pool
 dry_air_mortality: 0.0            # adult death rate is 1 + this times higher with no recent rain (dry air)
 dry_air_rain_mm: 1.0              # recent rain, mm a day, at which that excess has fallen by e
+dry_air_from_humidity: 0.0        # part of the dryness read from relative humidity, where the data has it (0 to 1)
+dry_air_humidity: 0.5             # relative humidity (share) at which air counts as half dry
+dry_air_humidity_width: 0.1       # how gradually: the dryness goes from 0.27 to 0.73 over two widths
 flushing: 0.0                     # strength of larval flushing by heavy rain; 0 means none
 flushing_threshold_mm: 300.0      # monthly rain above which flushing starts
