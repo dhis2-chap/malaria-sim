@@ -28,6 +28,13 @@ Malaria Journal 10:183, measured 2 to 3 C above the outdoor mean in huts of the 
 the laboratory curves leave almost no transmission at the 18 to 21 C of the East African highlands, where
 malaria is common. 0 leaves the air temperature as it is.
 
+``heat_buffering`` (0 to 1) is further buffering on days above the reference only, as a share of what
+``indoor_buffering`` leaves: it flattens the hot side of every curve without moving the cold threshold.
+
+Adult survival is the one trait read at the air temperature by default. ``adult_survival_felt`` (0 to 1) reads
+it by that share at the experienced temperature instead; at 1 heat tolerance and houses protect the adults
+too, and transmission no longer falls off above about 28 C the way the laboratory curves have it.
+
 The default curve parameters in ``priors/climate.yaml`` are approximate and must be checked against the
 published fits (Mordecai et al. 2013, Table 1 and Appendix S1) before the simulator is used for research.
 
@@ -98,12 +105,19 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     t = jnp.asarray(ctx.data["mean_temperature"])
 
     reference = p("indoor_reference_temperature")
-    felt = t + p("indoor_buffering") * (reference - t) - p("heat_tolerance") * jax.nn.sigmoid((t - reference) / 2.0)
+    # Above the reference the buffering may be stronger (``heat_buffering``): shade, houses and water keep
+    # mosquitoes out of the heat of the day more than anything warms them in the cold.
+    buffering = p("indoor_buffering")
+    buffering = jnp.where(t > reference, buffering + (1 - buffering) * p("heat_buffering"), buffering)
+    felt = t + buffering * (reference - t) - p("heat_tolerance") * jax.nn.sigmoid((t - reference) / 2.0)
 
     def curve(kind, trait):
         return kind(felt, p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax"))
 
-    survival = jnp.clip(p("adult_survival_q2") * t**2 + p("adult_survival_q1") * t + p("adult_survival_q0"), 0.01, 0.99)
+    # Adult survival is read at the air temperature, or by a share ``adult_survival_felt`` at the temperature
+    # the mosquitoes experience (houses, shade and heat tolerance): resting adults are not in the open air.
+    lived = t + p("adult_survival_felt") * (felt - t)
+    survival = jnp.clip(p("adult_survival_q2") * lived**2 + p("adult_survival_q1") * lived + p("adult_survival_q0"), 0.01, 0.99)
 
     days = jnp.asarray(ctx.days)
     rain_per_day = jnp.asarray(ctx.data["rainfall"]) / days[None, :]

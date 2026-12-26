@@ -21,7 +21,9 @@ vector_competence_tmin: 12.2
 vector_competence_tmax: 37.2
 indoor_buffering: 0.0             # share by which felt temperature moves to the reference (houses)
 indoor_reference_temperature: 25.0
+heat_buffering: 0.0               # further buffering above the reference only, as a share of what is left
 heat_tolerance: 0.0               # C subtracted from temperature in every curve (heat-tolerant vectors, shade)
+adult_survival_felt: 0.0          # share by which adult survival reads the experienced temperature, not the air's
 adult_survival_q2: -0.000828      # daily adult survival q2 T^2 + q1 T + q0 (Martens 1997)
 adult_survival_q1: 0.0367
 adult_survival_q0: 0.522

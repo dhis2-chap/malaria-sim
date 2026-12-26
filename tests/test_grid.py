@@ -408,3 +408,12 @@ def test_spray_products_differ_by_class_and_the_record_does_not_say_how_well_the
     assert poor["irs_effect"].values[cell][late].max() < 0.25 * good["irs_effect"].values[cell][late].max()
     assert np.allclose(good["irs_sprayed"].values[cell], poor["irs_sprayed"].values[cell])  # the record is the same
     assert set(np.unique(good["irs_product"].values[cell][late])) == {3.0} and good["irs_product"].values[cell][year == 2001].max() == 1.0
+
+
+def test_adult_survival_may_read_the_temperature_the_mosquitoes_experience():
+    c = covariates(days=730)
+    c["mean_temperature"] = c["mean_temperature"] * 0 + 33.0  # hot: the laboratory curves leave little
+    hot = dict(heat_tolerance=6.0)
+    air, _ = grid.run(c, priors(**hot), seed=1, variables=("incidence",))
+    felt, _ = grid.run(c, priors(**hot, adult_survival_felt=1.0), seed=1, variables=("incidence",))
+    assert np.nansum(felt["incidence"].values) > 1.5 * np.nansum(air["incidence"].values)
