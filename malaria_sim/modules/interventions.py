@@ -15,7 +15,9 @@
   year and the lowest-priority sprayed one ``irs_rollout_years`` later. Spraying ends for all after
   ``irs_stop_year`` (0 means never). Each year has a spray round in each of ``irs_round_months``, later by
   ``irs_round_delay`` months where a place's rounds are delayed; from ``irs_change_year`` (0 means never) the
-  rounds are in ``irs_round_months_after`` and have ``irs_effect_after`` times the effect (programmes move
+  rounds are in ``irs_round_months_after`` and have ``irs_effect_after`` times the effect; the product before
+  is of class ``irs_product`` and the one after of class ``irs_product_after`` (0 to 2), each class with its own
+  effect ``irs_product_effects`` (programmes move
   their rounds and change insecticide, and products differ widely). A round reaches a
   share ``irs_coverage`` of houses (or the location's ``irs_coverage`` covariate when the data has one, which
   also scales where spraying reaches at all); the insecticide's effect then decays with time constant
@@ -46,7 +48,8 @@ from ..priors import Params
 NAME = "interventions"
 INPUTS: tuple[str, ...] = ()
 OUTPUTS = ("biting_multiplier", "mosquito_mortality_multiplier", "infection_protection", "irs_effect", "itn_coverage",
-           "smc_child_protection")
+           "smc_child_protection", "irs_sprayed", "irs_product")
+N_PRODUCTS = 3  # classes of spray product (irs_product_effects)
 
 
 def warmth(ctx: Context) -> jnp.ndarray:
@@ -73,8 +76,10 @@ def smc_where(ctx: Context, p: Params) -> jnp.ndarray:
     return jnp.where((priority >= jnp.quantile(priority, 1 - fraction)) & (fraction > 0), 1.0, 0.0)
 
 
-def irs_effect(ctx: Context, p: Params) -> jnp.ndarray:
-    """Share of the full IRS effect in each location and period, (facilities, periods)."""
+def irs_effect(ctx: Context, p: Params) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Share of the full IRS effect in each location and period, (facilities, periods); beside it what a
+    programme has on record: the share of houses sprayed in the latest round while the place is under spraying
+    (0 otherwise), and the class of the product used, from 1 (0 where there is no spraying)."""
     # Programmes spray where malaria is worst: warmer places first, by irs_priority_temperature per standardised
     # unit of mean temperature (0: the priority field alone).
     priority = (p.per_facility("irs_priority") + p("irs_priority_temperature") * warmth(ctx)
@@ -98,12 +103,18 @@ def irs_effect(ctx: Context, p: Params) -> jnp.ndarray:
         last_round = years - months_since / 12
         active = (sprayed[:, None] & (p("irs_start_year") > 0) & (last_round >= jnp.maximum(start[:, None], first))
                   & (last_round < jnp.minimum(stop, end)))
-        return jnp.where(active, strength * p("irs_coverage") * jnp.exp(-months_since / p("irs_decay_months")), 0.0)
+        return jnp.where(active, strength * p("irs_coverage") * jnp.exp(-months_since / p("irs_decay_months")), 0.0), active
 
     # From irs_change_year the programme sprays in other months and with another product (irs_effect_after
     # times the effect). What is left of the last round before the change is dropped; it is small by then.
-    return jnp.maximum(effect(p("irs_round_months"), -jnp.inf, change, 1.0),
-                       effect(p("irs_round_months_after"), change, jnp.inf, p("irs_effect_after")))
+    # Products come in classes (organophosphate, clothianidin, pyrethroid or carbamate, say) that differ in what
+    # they do to the local mosquitoes: irs_product_effects, by class; the classes are labels for the record.
+    by_class = jnp.stack([jnp.asarray(v, dtype=float) for v in p("irs_product_effects")])
+    first, second = (jnp.asarray(p(name), dtype=int) for name in ("irs_product", "irs_product_after"))
+    before, was = effect(p("irs_round_months"), -jnp.inf, change, by_class[first])
+    after, now = effect(p("irs_round_months_after"), change, jnp.inf, by_class[second] * p("irs_effect_after"))
+    product = jnp.where(now, second + 1, jnp.where(was, first + 1, 0))
+    return jnp.maximum(before, after), (was | now) * p("irs_coverage"), product
 
 
 def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict, dict]:
@@ -118,7 +129,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     # places), otherwise the one sampled parameter, spread between locations by its facility field.
     campaign = jnp.asarray(ctx.data["itn_coverage"])[:, :1] if "itn_coverage" in ctx.data else p("itn_coverage")
     coverage = jnp.where((first > 0) & (since >= 0), campaign * decay, 0.0)
-    irs = irs_effect(ctx, p)
+    irs, sprayed, product = irs_effect(ctx, p)
     if "irs_coverage" in ctx.data:  # share of houses a spray round reaches, per location
         irs = irs * jnp.asarray(ctx.data["irs_coverage"])[:, :1] / jnp.maximum(p("irs_coverage"), 1e-9)
     biting = (1 - coverage * p("itn_biting_reduction")) * (1 - irs * p("irs_biting_reduction"))
@@ -151,6 +162,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "infection_protection": protection,
         "smc_child_protection": child.T,
         "irs_effect": jnp.broadcast_to(irs, shape),
+        "irs_sprayed": jnp.broadcast_to(sprayed, shape),  # what a programme's record holds, without the product's effect
+        "irs_product": jnp.broadcast_to(product, shape).astype(float),
         "itn_coverage": jnp.broadcast_to(coverage, shape),  # effective net coverage, for forecasters to see
     }
     return outputs, {"smc_child_protection": last_child}

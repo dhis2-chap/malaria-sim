@@ -393,3 +393,18 @@ def test_care_season_may_hold_for_some_years_only():
     in_months = (month >= 7) & (month <= 9)
     assert ratio[in_months & (year == 1)].mean() > 1.3
     assert abs(ratio[in_months & (year == 0)].mean() - 1) < 0.02 and ratio[in_months & (year == 2)].mean() < 1.1
+
+
+def test_spray_products_differ_by_class_and_the_record_does_not_say_how_well_they_work():
+    c = covariates(days=1095)
+    names = ("irs_effect", "irs_sprayed", "irs_product")
+    spray = dict(irs_start_year=2001, irs_sprayed_fraction=1.0, irs_change_year=2002, irs_product=0, irs_product_after=2)
+    good, _ = grid.run(c, priors(**spray), seed=1, variables=names)
+    poor, _ = grid.run(c, priors(**spray, irs_product_effects=[1.0, 1.0, 0.2]), seed=1, variables=names)
+    cell = (slice(None), 2, 2)
+    year = c["time"].dt.year.values
+    assert np.allclose(good["irs_effect"].values[cell][year == 2001], poor["irs_effect"].values[cell][year == 2001])
+    late = year == 2003
+    assert poor["irs_effect"].values[cell][late].max() < 0.25 * good["irs_effect"].values[cell][late].max()
+    assert np.allclose(good["irs_sprayed"].values[cell], poor["irs_sprayed"].values[cell])  # the record is the same
+    assert set(np.unique(good["irs_product"].values[cell][late])) == {3.0} and good["irs_product"].values[cell][year == 2001].max() == 1.0
