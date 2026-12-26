@@ -35,8 +35,11 @@ Adult survival is the one trait read at the air temperature by default. ``adult_
 it by that share at the experienced temperature instead; at 1 heat tolerance and houses protect the adults
 too, and transmission no longer falls off above about 28 C the way the laboratory curves have it.
 
-The default curve parameters in ``priors/climate.yaml`` are approximate and must be checked against the
-published fits (Mordecai et al. 2013, Table 1 and Appendix S1) before the simulator is used for research.
+The default curve parameters in ``priors/climate.yaml`` are the published fits (Mordecai et al. 2013, Table 2).
+They are for constant temperatures in the laboratory: daily swings speed parasite development below about 21 C
+and slow it above (Paaijmans et al. 2009), houses are about 3 C warmer than the air outside in the highlands
+(Paaijmans & Thomas 2011), and *An. arabiensis* stands clearly more heat than *An. gambiae* s.s. (Kirby &
+Lindsay 2004; Lyons et al. 2012), which is what the buffering and tolerance parameters are for.
 
 Rainfall fills a pool of standing water that drains with time constant ``water_memory_days``; the larval
 habitat is a permanent part plus a part that saturates with the pool. A share ``slow_water_share`` of that

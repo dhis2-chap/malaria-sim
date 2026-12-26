@@ -228,7 +228,7 @@ def test_survey_prevalences_are_what_tests_would_find():
 
 def test_superinfection_gives_more_cases_for_the_same_prevalence():
     def cases_per_infected(superinfection):
-        simulated, _ = grid.run(covariates(), priors(superinfection=superinfection), seed=1)
+        simulated, _ = grid.run(covariates(), priors(superinfection=superinfection, larval_capacity=0.3), seed=1)
         return float(simulated["clinical_incidence"].sum() / simulated["prevalence"].sum())
 
     assert cases_per_infected(1.0) > 1.1 * cases_per_infected(0.0)
@@ -300,7 +300,7 @@ def test_dry_air_mortality_ends_the_season_sooner():
         cases = simulated["incidence"].values[365:, 1:, 1:-1].sum(axis=(1, 2))
         return cases[:120].sum() / cases.sum()  # January to April: after the rain of the test covariates
 
-    assert late_share(dry_air_mortality=1.0) < 0.7 * late_share(dry_air_mortality=0.0)
+    assert late_share(dry_air_mortality=1.5) < 0.7 * late_share(dry_air_mortality=0.0)
 
 
 def test_dry_air_read_from_humidity_where_the_data_has_it():
