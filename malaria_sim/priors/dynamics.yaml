@@ -43,6 +43,7 @@ travel_school_age: 1.0            # and of a child of 5 to 14
 child_care_odds: 1.0              # odds of treatment for a child under five relative to others
 child_susceptibility: 0.0         # how far a child's chance of illness when immune is towards the naive one (5 to 14: half)
 adult_detectability: 1.0          # an asymptomatic adult's infection found by a test, relative to a child's
+adult_clearance: 1.0              # how fast an adult clears an asymptomatic infection, relative to a child
 superinfection: 0.0               # force of infection on asymptomatic carriers relative to others, for new episodes
 microscopy_detectable_asymptomatic: 0.5  # share of asymptomatic infections a blood slide finds
 rdt_detectable_asymptomatic: 0.7  # and a rapid test

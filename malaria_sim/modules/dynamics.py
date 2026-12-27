@@ -85,12 +85,16 @@ rate that keeps the groups' sizes constant (``under_five_share`` of the people a
   ``clinical_probability_immune`` plus ``child_susceptibility`` of the way to ``clinical_probability_naive``
   (half of that for 5 to 14);
 - *detection*: adults carry thinner infections: a slide or rapid test finds an asymptomatic adult's infection
-  ``adult_detectability`` times as often as a child's.
+  ``adult_detectability`` times as often as a child's;
+- *carriage*: adults also clear an asymptomatic infection sooner: ``adult_clearance`` times as fast (1 by
+  default). Surveys that test women of 15 to 49 beside small children (Rwanda 2010, 2014-15, 2019-20) find
+  a third to a half of the children's slide prevalence in them.
 
 So where transmission is low most cases are adults (many people, more bites, no immunity) while a survey of
 small children finds little, and where it is high the cases are children's. Without age groups everyone is
 alike and the under-five survey outputs are the all-age ones restated by a fixed curve (below). With them,
-``prevalence_microscopy_u5`` and ``prevalence_rdt_u5`` are the first group's own, and ``incidence_u5`` is the
+``prevalence_microscopy_u5`` and ``prevalence_rdt_u5`` are the first group's own,
+``prevalence_microscopy_adult`` is that of people of 15 and over (for surveys that test adults), and ``incidence_u5`` is the
 treated cases among children under five (zero without age groups).
 
 Outputs per period: ``incidence``, the clinical cases that come to the facility for treatment (the cases a
@@ -143,7 +147,8 @@ INPUTS = (
     "smc_child_protection",
 )
 OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt",
-           "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5", "infections_away_share")
+           "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5", "infections_away_share",
+           "prevalence_microscopy_adult")
 PEOPLE = ("S", "ES", "ER", "C", "T", "TS", "A", "R", "H")  # held per age group when there are age groups
 AGE_OUT = (1 / 5, 1 / 10, 0.0)  # a year: the rate of moving up from under five, from 5 to 14, and from 15 and over
 
@@ -291,7 +296,7 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     t = _split(s["T"], {"on": k["recover_t"], "die": mu_h}, h)
     ts = _split(s["TS"], {"on": k["recover_t"], "die": mu_h}, h)  # treated in a first episode, without immunity
     clinical_immune = k["clinical_immune"] + k["susceptibility"] * (k["clinical_naive"] - k["clinical_immune"])
-    a = _split(s["A"], {"on": k["recover_a"], "ill": k["superinfection"] * lam_h * clinical_immune,
+    a = _split(s["A"], {"on": k["recover_a"] * k["clearance"], "ill": k["superinfection"] * lam_h * clinical_immune,
                         "found": found_rate, "die": mu_h}, h)
     r = _split(s["R"], {"wane": k["waning"], "infected": lam_h, "die": mu_h}, h)
     first_clinical = es["on"] * k["clinical_naive"] + er["on"] * clinical_immune
@@ -356,7 +361,8 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
         out = {**acc, "prevalence": _all_ages(patent + s["A"]), "prevalence_microscopy": _all_ages(slide),
                "prevalence_rdt": jnp.minimum(_all_ages(rapid), 1.0)}
         if patent.ndim == 2:  # the under-fives' own, as a share of them
-            out |= {"slide_u5": slide[0] / k["share"][0], "rapid_u5": jnp.minimum(rapid[0] / k["share"][0], 1.0)}
+            out |= {"slide_u5": slide[0] / k["share"][0], "rapid_u5": jnp.minimum(rapid[0] / k["share"][0], 1.0),
+                    "slide_adult": slide[2] / k["share"][2]}
         return s, out
 
     return jax.lax.scan(period, state, xs)
@@ -400,7 +406,8 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "national_travel": p.per_facility("national_travel"),
         "national": _national(ctx, p("national_travel_range_km")),
         # Without age groups: one kind of person, and whoever dies is born again.
-        "bites": 1.0, "travels": 1.0, "care_odds": 1.0, "susceptibility": 0.0, "detectability": 1.0, "born": 1.0,
+        "bites": 1.0, "travels": 1.0, "care_odds": 1.0, "susceptibility": 0.0, "detectability": 1.0, "clearance": 1.0,
+        "born": 1.0,
     }
     aged = bool(float(p("age_groups")))
     if aged:
@@ -415,6 +422,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
             "care_odds": column([p("child_care_odds"), 1.0, 1.0]),
             "susceptibility": column([p("child_susceptibility"), p("child_susceptibility") / 2, 0.0]),
             "detectability": column([1.0, 1.0, p("adult_detectability")]),
+            "clearance": column([1.0, 1.0, p("adult_clearance")]),
             "age_out": column(AGE_OUT) / 365.25,
             # Only the oldest die, at the rate that balances those who join them; the dead are born as under-fives.
             "death": column([0.0, 0.0, share[1] * AGE_OUT[1] / share[2]]) / 365.25,
@@ -502,6 +510,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     outputs = {
         "prevalence_microscopy_u5": (out["slide_u5"].T if aged else under_five(out["prevalence_microscopy"].T)) * children,
         "prevalence_rdt_u5": (out["rapid_u5"].T if aged else under_five(out["prevalence_rdt"].T)) * children,
+        "prevalence_microscopy_adult": out["slide_adult"].T if aged else out["prevalence_microscopy"].T,
         "incidence_u5": out["treated_u5"].T * population,
         "incidence": out["treated"].T * population,
         "clinical_incidence": out["clinical"].T * population,

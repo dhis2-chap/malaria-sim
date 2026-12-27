@@ -271,6 +271,17 @@ def test_age_groups_keep_their_sizes_and_children_differ():
     assert float(without["incidence_u5"].sum()) == 0
 
 
+def test_adults_who_clear_carriage_sooner_have_less_for_a_slide_to_find():
+    inside = (slice(None), slice(1, None), slice(1, -1))
+    same, _ = grid.run(covariates(), priors(age_groups=1.0, burn_in_years=6), seed=1)
+    fast, _ = grid.run(covariates(), priors(age_groups=1.0, adult_clearance=5.0, adult_detectability=0.3, burn_in_years=6), seed=1)
+    ratio = lambda w: float(w["prevalence_microscopy_adult"].values[inside].mean() / w["prevalence_microscopy_u5"].values[inside].mean())  # noqa: E731
+    assert ratio(fast) < 0.6 * ratio(same)
+    assert fast["incidence"].values[inside].sum() > 0
+    without, _ = grid.run(covariates(), priors(), seed=1)  # no age groups: the adult output is the all-age one
+    np.testing.assert_allclose(without["prevalence_microscopy_adult"].values, without["prevalence_microscopy"].values)
+
+
 def test_care_step_raises_treated_cases_from_its_year():
     inside = (slice(None), slice(1, None), slice(1, -1))
     before, _ = grid.run(covariates(days=730), priors(treatment_seeking=0.3), seed=1)
