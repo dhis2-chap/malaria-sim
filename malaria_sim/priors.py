@@ -36,6 +36,8 @@ DISTRIBUTIONS = {
     "uniform": (("low", "high"), lambda low, high: dist.Uniform(low, high)),
     "randint": (("low", "high"), lambda low, high: dist.DiscreteUniform(low, high)),
     "beta": (("mean", "concentration"), lambda mean, concentration: dist.Beta(mean * concentration, (1 - mean) * concentration)),
+    # a normal kept between two bounds: for a fitted prior that must stay inside the range of the one it came from
+    "truncnormal": (("loc", "scale", "low", "high"), lambda loc, scale, low, high: dist.TruncatedNormal(loc, scale, low=low, high=high)),
 }
 
 SCALES = {
