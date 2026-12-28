@@ -19,6 +19,8 @@ There is no reporting: the outputs are the true daily state of each cell, as (ti
   children under five, which is what household surveys measure;
 - ``incidence``: clinical cases treated that day (people), ``clinical_incidence``: all clinical cases;
 - ``eir``: infectious bites per person that day;
+- ``human_biting_rate``: bites per person that day by any adult female mosquito, and ``sporozoite_rate``: the
+  share of them that are infectious (what landing catches and dissections measure);
 
 and, with ``variables="all"``, every climate and intervention array too. Cells without people, or outside the
 climate data, are NaN. Rates are per person, so ``larval_capacity`` (mosquitoes per person) sets transmission
@@ -51,7 +53,8 @@ from .space import Grid
 
 GRID_PIPELINE = (climate, interventions, dynamics)
 OUTPUTS = ("prevalence", "incidence", "clinical_incidence", "eir", "prevalence_microscopy", "prevalence_rdt",
-           "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5", "prevalence_microscopy_adult")
+           "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5", "prevalence_microscopy_adult",
+           "human_biting_rate", "sporozoite_rate")
 # Optional covariates constant in time.
 STATIC = ("urban_share", "periurban_share", "habitat_multiplier", "smc_coverage", "itn_coverage",
           "irs_coverage") + dynamics.HABITAT_COVARIATES

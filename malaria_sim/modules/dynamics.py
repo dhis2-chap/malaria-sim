@@ -99,7 +99,9 @@ treated cases among children under five (zero without age groups).
 
 Outputs per period: ``incidence``, the clinical cases that come to the facility for treatment (the cases a
 facility can report); ``clinical_incidence``, all clinical cases; ``prevalence``, the share infected at the end
-of the period; and ``eir``, infectious bites per person in the period.
+of the period; and ``eir``, infectious bites per person in the period. For comparison with entomological
+surveys: ``human_biting_rate``, bites per person in the period by any adult female (what a human landing catch
+counts, before nets), and ``sporozoite_rate``, the share of those bites that are infectious (``eir`` over it).
 
 **What a survey would find.** ``prevalence`` counts every infection the model carries, which no field test
 does. Two more outputs are made for comparison with household surveys (DHS, MIS, the Malaria Atlas Project's
@@ -148,7 +150,7 @@ INPUTS = (
 )
 OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt",
            "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5", "infections_away_share",
-           "prevalence_microscopy_adult")
+           "prevalence_microscopy_adult", "human_biting_rate", "sporozoite_rate")
 PEOPLE = ("S", "ES", "ER", "C", "T", "TS", "A", "R", "H")  # held per age group when there are age groups
 AGE_OUT = (1 / 5, 1 / 10, 0.0)  # a year: the rate of moving up from under five, from 5 to 14, and from 15 and over
 
@@ -335,7 +337,7 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     all_treated = treated + found
     at_risk = s["S"] + s["R"]
     flows = {"treated": _all_ages(all_treated), "clinical": _all_ages(clinical), "bites": bite * s["Iv"] * h,
-             "infected": _all_ages(lam_h * at_risk) * h, "infected_away": _all_ages(lam_away * at_risk) * h,
+             "biting": bite * adults * h, "infected": _all_ages(lam_h * at_risk) * h, "infected_away": _all_ages(lam_away * at_risk) * h,
              "treated_u5": all_treated[0] if all_treated.ndim == 2 else jnp.zeros_like(all_treated)}
     return new, flows
 
@@ -353,7 +355,7 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
 
         zeros = jnp.zeros_like(s["Iv"])
         s, acc = jax.lax.fori_loop(0, steps, body, (s, {"treated": zeros, "clinical": zeros, "bites": zeros,
-                                                        "infected": zeros, "infected_away": zeros,
+                                                        "biting": zeros, "infected": zeros, "infected_away": zeros,
                                                         "treated_u5": zeros}))
         patent = s["C"] + s["T"] + s["TS"]
         slide = patent + k["microscopy_a"] * k["detectability"] * s["A"]
@@ -518,6 +520,10 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "prevalence_microscopy": out["prevalence_microscopy"].T,
         "prevalence_rdt": out["prevalence_rdt"].T,
         "eir": out["bites"].T,
+        # What entomological surveys measure: bites per person in the period by any adult female (a human
+        # landing catch), and the share of those mosquitoes that are infectious (0 where nothing bites).
+        "human_biting_rate": out["biting"].T,
+        "sporozoite_rate": (out["bites"] / jnp.maximum(out["biting"], 1e-12)).T,
         # Of the period's new infections, the share caught on long trips or abroad: what a case investigation
         # that asks for travel would find (0 where nobody was infected).
         "infections_away_share": (out["infected_away"] / jnp.maximum(out["infected"], 1e-12)).T,
