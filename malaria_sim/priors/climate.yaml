@@ -37,6 +37,7 @@ adult_survival_q0: 0.522
 # Rainfall to larval habitat.
 water_memory_days: 30.0           # time constant of the standing-water pool
 habitat_half_saturation_mm: 150.0 # stored water at which rain-fed habitat is half its maximum
+habitat_steepness: 1.0            # 1: habitat saturates with the water; above 1 it comes on around the half point
 permanent_habitat: 0.05           # share of habitat that does not depend on rain
 slow_water_share: 0.0             # share of the rain-fed habitat that follows the slow pool (flood plains, fields)
 slow_water_memory_days: 60.0      # time constant of the slow pool

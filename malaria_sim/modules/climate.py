@@ -42,7 +42,10 @@ and slow it above (Paaijmans et al. 2009), houses are about 3 C warmer than the 
 Lindsay 2004; Lyons et al. 2012), which is what the buffering and tolerance parameters are for.
 
 Rainfall fills a pool of standing water that drains with time constant ``water_memory_days``; the larval
-habitat is a permanent part plus a part that saturates with the pool. A share ``slow_water_share`` of that
+habitat is a permanent part plus a part that saturates with the pool: ``pool**s / (pool**s + half**s)`` with
+``s`` the ``habitat_steepness``. At 1 any rain gives habitat in proportion; above 1 light rain gives almost none
+and the habitat comes on once the pool nears ``habitat_half_saturation_mm``, as where pools form only after the
+ground is wet, so that of two rainy seasons the lighter one may count for little. A share ``slow_water_share`` of that
 rain-fed part follows instead a slow pool, with time constant ``slow_water_memory_days``: flood plains, river
 margins and irrigated fields that stay wet for weeks or months after the rain, beside puddles that dry in days.
 The two memories, the saturation, the permanent part and the slow share may each differ between places (a
@@ -131,11 +134,15 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     def filled(memory, key):
         initial = state[key] if state and key in state else rain_per_day[:, : ctx.first_year].mean(axis=1) * memory
         pool, last = water_pool(rain_per_day, days, memory, initial)
-        return pool / (pool + half), last
+        # ``habitat_steepness`` 1 is plain saturation; above 1 little water gives almost no habitat and the
+        # habitat comes on around ``half`` (pools that form only once the ground is wet).
+        risen = jnp.maximum(pool, 0.0) ** steep
+        return risen / (risen + half ** steep), last, pool
 
+    steep = p("habitat_steepness")
     memory = p.per_facility("water_memory_days")
-    fast, last = filled(memory, "water")
-    recent_rain = fast * half / (1 - fast) / memory[:, None]  # the fast pool in mm, over its memory: mm a day
+    fast, last, fast_pool = filled(memory, "water")
+    recent_rain = fast_pool / memory[:, None]  # the fast pool in mm, over its memory: mm a day
     dryness = jnp.exp(-recent_rain / p("dry_air_rain_mm"))
     if "relative_humidity" in ctx.data:
         humidity = jnp.asarray(ctx.data["relative_humidity"])
@@ -143,7 +150,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         part = p("dry_air_from_humidity")
         dryness = (1 - part) * dryness + part * dry_air
     slow_share = p.per_facility("slow_water_share")[:, None]
-    slow, last_slow = filled(p.per_facility("slow_water_memory_days"), "slow_water")
+    slow, last_slow, _ = filled(p.per_facility("slow_water_memory_days"), "slow_water")
     permanent = p.per_facility("permanent_habitat")[:, None]
     habitat = permanent + (1 - permanent) * ((1 - slow_share) * fast + slow_share * slow)
     excess = jnp.maximum(rain_per_day * 30.4 / p("flushing_threshold_mm") - 1, 0)
