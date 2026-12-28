@@ -54,7 +54,9 @@ Rainfall fills a pool of standing water that drains with time constant ``water_m
 habitat is a permanent part plus a part that saturates with the pool: ``pool**s / (pool**s + half**s)`` with
 ``s`` the ``habitat_steepness``. At 1 any rain gives habitat in proportion; above 1 light rain gives almost none
 and the habitat comes on once the pool nears ``habitat_half_saturation_mm``, as where pools form only after the
-ground is wet, so that of two rainy seasons the lighter one may count for little. A share ``slow_water_share`` of that
+ground is wet, so that of two rainy seasons the lighter one may count for little. The steep form is scaled so
+that each place's mean habitat over the simulated period is what plain saturation gives: the steepness moves
+habitat from dry to wet times and does not change its amount (at its peak the relative habitat may then pass 1). A share ``slow_water_share`` of that
 rain-fed part follows instead a slow pool, with time constant ``slow_water_memory_days``: flood plains, river
 margins and irrigated fields that stay wet for weeks or months after the rain, beside puddles that dry in days.
 The two memories, the saturation, the permanent part and the slow share may each differ between places (a
@@ -157,8 +159,14 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         pool, last = water_pool(rain_per_day, days, memory, initial)
         # ``habitat_steepness`` 1 is plain saturation; above 1 little water gives almost no habitat and the
         # habitat comes on around ``half`` (pools that form only once the ground is wet).
-        risen = jnp.maximum(pool, 0.0) ** steep
-        return risen / (risen + half ** steep), last, pool
+        water = jnp.maximum(pool, 0.0)
+        risen = water ** steep
+        sharp = risen / (risen + half ** steep)
+        # The steepness moves habitat between wet and dry times and leaves each place's mean over the period
+        # as plain saturation has it, so it changes the shape of the season and not the amount of malaria.
+        plain = water / (water + half)
+        sharp = sharp * plain.mean(axis=1, keepdims=True) / jnp.maximum(sharp.mean(axis=1, keepdims=True), 1e-9)
+        return sharp, last, pool
 
     steep = p("habitat_steepness")
     memory = p.per_facility("water_memory_days")
