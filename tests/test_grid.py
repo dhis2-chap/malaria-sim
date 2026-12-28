@@ -226,6 +226,18 @@ def test_survey_prevalences_are_what_tests_would_find():
     np.testing.assert_allclose(all_found["prevalence_microscopy"].values[:, 1:, 1:-1], everything, atol=1e-6)
 
 
+def test_slides_find_more_of_the_infections_where_more_are_infected():
+    def found(slope, capacity):
+        simulated, _ = grid.run(covariates(), priors(detectable_with_prevalence=slope, larval_capacity=capacity), seed=1)
+        every, slide = (simulated[name].values[-20:, 1:, 1:-1].mean() for name in ("prevalence", "prevalence_microscopy"))
+        return float(every), float(slide / every)
+
+    (low, flat_low), (high, flat_high) = found(0.0, 0.02), found(0.0, 3.0)
+    (_, steep_low), (_, steep_high) = found(0.8, 0.02), found(0.8, 3.0)
+    assert low < 0.3 < high
+    assert steep_low < flat_low and steep_high > flat_high
+
+
 def test_superinfection_gives_more_cases_for_the_same_prevalence():
     def cases_per_infected(superinfection):
         simulated, _ = grid.run(covariates(), priors(superinfection=superinfection, larval_capacity=0.3), seed=1)

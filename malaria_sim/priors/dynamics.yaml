@@ -47,6 +47,7 @@ adult_clearance: 1.0              # how fast an adult clears an asymptomatic inf
 superinfection: 0.0               # force of infection on asymptomatic carriers relative to others, for new episodes
 microscopy_detectable_asymptomatic: 0.5  # share of asymptomatic infections a blood slide finds
 rdt_detectable_asymptomatic: 0.7  # and a rapid test
+detectable_with_prevalence: 0.0   # rise of those shares' log odds per unit log odds of the place's prevalence (0: the same everywhere)
 rdt_positive_days_after_treatment: 20.0  # mean days a cured person stays positive by rapid test (HRP2)
 immunity_years: 2.0               # mean duration of clinical immunity without reinfection
 immunity_after_treatment: 1.0     # share of treated first episodes that leave clinical immunity

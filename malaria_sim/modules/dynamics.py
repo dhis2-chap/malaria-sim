@@ -110,6 +110,11 @@ survey points), both for all ages at the end of the period:
 - ``prevalence_microscopy``: clinical and treated infections, and the share
   ``microscopy_detectable_asymptomatic`` of asymptomatic ones (many are too thin for a blood slide; Okell et al.
   2012, Nat Commun 3:1237, find microscopy sees about half of what PCR does, less where transmission is low);
+  The share is not the same everywhere: with ``detectable_with_prevalence`` above 0 its log odds rise by
+  that much per unit of the log odds of the place's prevalence of every infection, from the drawn share where
+  30% are infected. Surveys with both slide and PCR find 20 to 40% of infections by slide where few are
+  infected and 80 to 90% where most are (Okell et al. 2012; Whittaker et al. 2021, Lancet Microbe 2:e366);
+  0.8 gives about that, 0 the same share everywhere. It applies to the rapid test alike.
 - ``prevalence_rdt``: the same with ``rdt_detectable_asymptomatic``, plus people treated in the last
   ``rdt_positive_days_after_treatment`` days on average, since the HRP2 antigen that rapid tests detect stays
   in the blood for weeks after cure. They are held in ``H``, which is a count beside the compartments, not one
@@ -342,6 +347,9 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     return new, flows
 
 
+DETECTABLE_AT = float(jnp.log(0.3 / 0.7))  # log odds of the prevalence at which the drawn detectable shares hold
+
+
 def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, dict]:
     """Run the model over periods; ``xs`` holds per-period inputs with periods first."""
 
@@ -358,8 +366,17 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
                                                         "biting": zeros, "infected": zeros, "infected_away": zeros,
                                                         "treated_u5": zeros}))
         patent = s["C"] + s["T"] + s["TS"]
-        slide = patent + k["microscopy_a"] * k["detectability"] * s["A"]
-        rapid = patent + k["rdt_a"] * k["detectability"] * s["A"] + s["H"]
+        # Carriers' infections are thicker where more people are infected, so tests find more of them there.
+        everyone = jnp.clip(_all_ages(patent + s["A"]), 1e-4, 1 - 1e-4)
+        lift = k["detectable_with_prevalence"] * (jnp.log(everyone / (1 - everyone)) - DETECTABLE_AT)
+
+        def seen(share):
+            share = share * k["detectability"]
+            inside = jnp.clip(share, 1e-4, 1 - 1e-4)
+            return jnp.where(lift == 0, share, jax.nn.sigmoid(jnp.log(inside / (1 - inside)) + lift))
+
+        slide = patent + seen(k["microscopy_a"]) * s["A"]
+        rapid = patent + seen(k["rdt_a"]) * s["A"] + s["H"]
         out = {**acc, "prevalence": _all_ages(patent + s["A"]), "prevalence_microscopy": _all_ages(slide),
                "prevalence_rdt": jnp.minimum(_all_ages(rapid), 1.0)}
         if patent.ndim == 2:  # the under-fives' own, as a share of them
@@ -400,6 +417,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "found": p.per_facility("carrier_treatment_per_year") / 365.25,
         "microscopy_a": p.per_facility("microscopy_detectable_asymptomatic"),
         "rdt_a": p.per_facility("rdt_detectable_asymptomatic"),
+        "detectable_with_prevalence": p.per_facility("detectable_with_prevalence"),
         "rdt_clear": 1 / p.per_facility("rdt_positive_days_after_treatment"),
         "imported": p.per_facility("imported_per_1000_per_year") / 1000 / 365.25,
         "death": 1 / (365.25 * p.per_facility("life_expectancy_years")),
