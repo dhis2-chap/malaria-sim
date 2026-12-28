@@ -35,6 +35,15 @@ Adult survival is the one trait read at the air temperature by default. ``adult_
 it by that share at the experienced temperature instead; at 1 heat tolerance and houses protect the adults
 too, and transmission no longer falls off above about 28 C the way the laboratory curves have it.
 
+Where the data has ``temperature_range`` (the day's maximum minus its minimum, C), two more parameters say
+what of the day's course the mosquitoes experience. ``night_lean`` (-1 to 1) moves the temperature they
+experience from the day's mean towards its minimum by that share of half the range (biting and resting adults
+are active and exposed at night; negative leans to the afternoon, as larvae in sunlit pools). ``daily_swing``
+(0 to 1) is the share of the day's swing that reaches them: every curve is then averaged over four points of
+a sine course around the experienced mean instead of read at the mean. The curves bend, so a swing around a
+cool mean speeds development up and around a warm mean slows it (Paaijmans et al. 2009), and where the mean is
+under a curve's lower limit the afternoon still counts. Both are 0 by default, which is the daily mean alone.
+
 The default curve parameters in ``priors/climate.yaml`` are the published fits (Mordecai et al. 2013, Table 2).
 They are for constant temperatures in the laboratory: daily swings speed parasite development below about 21 C
 and slow it above (Paaijmans et al. 2009), houses are about 3 C warmer than the air outside in the highlands
@@ -84,6 +93,9 @@ OUTPUTS = (
 )
 
 
+COURSE = (-0.9239, -0.3827, 0.3827, 0.9239)  # cos of four evenly spaced times of a sine day
+
+
 def briere(t, c, t_min, t_max):
     inside = (t > t_min) & (t < t_max)
     return jnp.where(inside, c * t * (t - t_min) * jnp.sqrt(jnp.clip(t_max - t, 0, None)), 0.0)
@@ -109,6 +121,11 @@ def water_pool(rain_per_day, days, memory_days, initial):
 
 def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict, dict]:
     t = jnp.asarray(ctx.data["mean_temperature"])
+    swing = 0.0
+    if "temperature_range" in ctx.data:  # the day's course: lean to the night, and how much of the swing is felt
+        half_range = jnp.asarray(ctx.data["temperature_range"]) / 2.0
+        t = t - p("night_lean") * half_range
+        swing = p("daily_swing") * half_range
 
     reference = p("indoor_reference_temperature")
     # Above the reference the buffering may be stronger (``heat_buffering``): shade, houses and water keep
@@ -117,13 +134,17 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     buffering = jnp.where(t > reference, buffering + (1 - buffering) * p("heat_buffering"), buffering)
     felt = t + buffering * (reference - t) - p("heat_tolerance") * jax.nn.sigmoid((t - reference) / 2.0)
 
+    def over_day(f, mean):
+        """``f`` averaged over a sine course of the day around ``mean`` (four points of equal weight)."""
+        return sum(f(mean + swing * c) for c in COURSE) / len(COURSE)
+
     def curve(kind, trait):
-        return kind(felt, p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax"))
+        return over_day(lambda at: kind(at, p(f"{trait}_c"), p(f"{trait}_tmin"), p(f"{trait}_tmax")), felt)
 
     # Adult survival is read at the air temperature, or by a share ``adult_survival_felt`` at the temperature
     # the mosquitoes experience (houses, shade and heat tolerance): resting adults are not in the open air.
     lived = t + p("adult_survival_felt") * (felt - t)
-    survival = jnp.clip(p("adult_survival_q2") * lived**2 + p("adult_survival_q1") * lived + p("adult_survival_q0"), 0.01, 0.99)
+    survival = over_day(lambda at: jnp.clip(p("adult_survival_q2") * at**2 + p("adult_survival_q1") * at + p("adult_survival_q0"), 0.01, 0.99), lived)
 
     days = jnp.asarray(ctx.days)
     rain_per_day = jnp.asarray(ctx.data["rainfall"]) / days[None, :]
