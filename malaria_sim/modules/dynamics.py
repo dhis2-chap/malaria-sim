@@ -50,6 +50,13 @@ not as new clinical cases, so ``incidence`` can exceed ``clinical_incidence``. W
 infection that was not treated at once is carried until it clears by itself, which gives too much
 prevalence for the cases where testing is easy to get (Rwanda, the south-east of Senegal).
 
+Treatment may **fail to clear** the infection: only the share ``treatment_cure`` of the treated (at once or
+found later) are cured; the rest are counted as treated cases and go on as carriers. With 1 (the default)
+every treatment cures, as artemisinin combinations nearly do. Where chloroquine was failing (East Africa in
+the 1990s: a third to two thirds of treated children still parasitaemic after two weeks) the fever was
+treated and the infection stayed, so field studies of those years saw more slide-positive children at the
+same infectious bites than a place with working drugs would have.
+
 Care seeking can change over the years: ``care_trend`` is the yearly change of the log odds of
 ``treatment_seeking`` (a programme of community health workers that grows, fees that are dropped). It moves
 how many cases are treated for the same transmission, and so how much prevalence goes with the cases
@@ -317,6 +324,7 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     found = a["found"] + c["found"]  # carriers and untreated cases tested and treated later
     deaths = sh["die"] + es["die"] + er["die"] + c["die"] + t["die"] + ts["die"] + a["die"] + r["die"]
     immune_after = ts["on"] * k["immunity_after_treatment"]
+    cure = k["treatment_cure"]  # the rest of the treated keep their infection, as carriers
 
     new = {
         "L": larvae,
@@ -329,9 +337,9 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
         "ES": s["ES"] - es["on"] - es["die"] + sh["infected"],
         "ER": s["ER"] - er["on"] - er["die"] + r["infected"],
         "C": s["C"] - c["on"] - c["found"] - c["die"] + untreated,
-        "T": s["T"] - t["on"] - t["die"] + treated - treated_naive + found,
-        "TS": s["TS"] - ts["on"] - ts["die"] + treated_naive,
-        "A": s["A"] - a["on"] - a["ill"] - a["found"] - a["die"] + asymptomatic + c["on"],
+        "T": s["T"] - t["on"] - t["die"] + cure * (treated - treated_naive + found),
+        "TS": s["TS"] - ts["on"] - ts["die"] + cure * treated_naive,
+        "A": s["A"] - a["on"] - a["ill"] - a["found"] - a["die"] + asymptomatic + c["on"] + (1 - cure) * (treated + found),
         "R": s["R"] - r["wane"] - r["infected"] - r["die"] + t["on"] + immune_after + a["on"],
         # Cured but still positive by rapid test. Counted beside the compartments (these people are in R, or
         # wherever they went since), so it is left out of the population balance.
@@ -413,6 +421,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "recover_a": 1 / p.per_facility("asymptomatic_days"),
         "waning": 1 / (365.25 * p.per_facility("immunity_years")),
         "immunity_after_treatment": p.per_facility("immunity_after_treatment"),
+        "treatment_cure": p.per_facility("treatment_cure"),
         "inf_c": p.per_facility("infectiousness_clinical"),
         "inf_t": p.per_facility("infectiousness_treated"),
         "inf_a": p.per_facility("infectiousness_asymptomatic"),

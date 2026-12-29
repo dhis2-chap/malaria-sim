@@ -238,6 +238,14 @@ def test_slides_find_more_of_the_infections_where_more_are_infected():
     assert steep_low < flat_low and steep_high > flat_high
 
 
+def test_failing_treatment_leaves_more_prevalence_for_the_same_cases():
+    def prevalence_per_case(cure):
+        simulated, _ = grid.run(covariates(), priors(treatment_cure=cure, larval_capacity=0.3), seed=1)
+        return float(simulated["prevalence"].sum() / simulated["incidence"].sum())
+
+    assert prevalence_per_case(0.4) > 1.1 * prevalence_per_case(1.0)
+
+
 def test_superinfection_gives_more_cases_for_the_same_prevalence():
     def cases_per_infected(superinfection):
         simulated, _ = grid.run(covariates(), priors(superinfection=superinfection, larval_capacity=0.3), seed=1)
