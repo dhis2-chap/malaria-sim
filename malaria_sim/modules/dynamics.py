@@ -115,6 +115,8 @@ survey points), both for all ages at the end of the period:
   30% are infected. Surveys with both slide and PCR find 20 to 40% of infections by slide where few are
   infected and 80 to 90% where most are (Okell et al. 2012; Whittaker et al. 2021, Lancet Microbe 2:e366);
   0.8 gives about that, 0 the same share everywhere. It applies to the rapid test alike.
+  ``detectable_rise`` is the share of the rise kept where more than 30% are infected (1: all of it; 0: the
+  share only falls where few are infected and is the drawn one elsewhere).
 - ``prevalence_rdt``: the same with ``rdt_detectable_asymptomatic``, plus people treated in the last
   ``rdt_positive_days_after_treatment`` days on average, since the HRP2 antigen that rapid tests detect stays
   in the blood for weeks after cure. They are held in ``H``, which is a count beside the compartments, not one
@@ -368,7 +370,8 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
         patent = s["C"] + s["T"] + s["TS"]
         # Carriers' infections are thicker where more people are infected, so tests find more of them there.
         everyone = jnp.clip(_all_ages(patent + s["A"]), 1e-4, 1 - 1e-4)
-        lift = k["detectable_with_prevalence"] * (jnp.log(everyone / (1 - everyone)) - DETECTABLE_AT)
+        above = jnp.log(everyone / (1 - everyone)) - DETECTABLE_AT
+        lift = k["detectable_with_prevalence"] * jnp.where(above > 0, k["detectable_rise"] * above, above)
 
         def seen(share):
             share = share * k["detectability"]
@@ -418,6 +421,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "microscopy_a": p.per_facility("microscopy_detectable_asymptomatic"),
         "rdt_a": p.per_facility("rdt_detectable_asymptomatic"),
         "detectable_with_prevalence": p.per_facility("detectable_with_prevalence"),
+        "detectable_rise": p.per_facility("detectable_rise"),
         "rdt_clear": 1 / p.per_facility("rdt_positive_days_after_treatment"),
         "imported": p.per_facility("imported_per_1000_per_year") / 1000 / 365.25,
         "death": 1 / (365.25 * p.per_facility("life_expectancy_years")),
