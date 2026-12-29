@@ -107,7 +107,9 @@ So where transmission is low most cases are adults (many people, more bites, no 
 small children finds little, and where it is high the cases are children's. Without age groups everyone is
 alike and the under-five survey outputs are the all-age ones restated by a fixed curve (below). With them,
 ``prevalence_microscopy_u5`` and ``prevalence_rdt_u5`` are the first group's own,
-``prevalence_microscopy_adult`` is that of people of 15 and over (for surveys that test adults), and ``incidence_u5`` is the
+``prevalence_microscopy_adult`` is that of people of 15 and over (for surveys that test adults),
+``prevalence_microscopy_school`` that of children of 5 to 14 (older field surveys tested children up to 10
+or 15, and the standard parasite rate is of ages 2 to 10), and ``incidence_u5`` is the
 treated cases among children under five (zero without age groups).
 
 Outputs per period: ``incidence``, the clinical cases that come to the facility for treatment (the cases a
@@ -170,7 +172,7 @@ INPUTS = (
 )
 OUTPUTS = ("incidence", "clinical_incidence", "prevalence", "eir", "prevalence_microscopy", "prevalence_rdt",
            "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5", "infections_away_share",
-           "prevalence_microscopy_adult", "human_biting_rate", "sporozoite_rate")
+           "prevalence_microscopy_adult", "prevalence_microscopy_school", "human_biting_rate", "sporozoite_rate")
 PEOPLE = ("S", "ES", "ER", "C", "T", "TS", "A", "R", "H")  # held per age group when there are age groups
 AGE_OUT = (1 / 5, 1 / 10, 0.0)  # a year: the rate of moving up from under five, from 5 to 14, and from 15 and over
 
@@ -398,7 +400,7 @@ def simulate_periods(state: dict, xs: dict, k: dict, steps: int) -> tuple[dict, 
                "prevalence_rdt": jnp.minimum(_all_ages(rapid), 1.0)}
         if patent.ndim == 2:  # the under-fives' own, as a share of them
             out |= {"slide_u5": slide[0] / k["share"][0], "rapid_u5": jnp.minimum(rapid[0] / k["share"][0], 1.0),
-                    "slide_adult": slide[2] / k["share"][2]}
+                    "slide_adult": slide[2] / k["share"][2], "slide_school": slide[1] / k["share"][1]}
         return s, out
 
     return jax.lax.scan(period, state, xs)
@@ -551,6 +553,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "prevalence_microscopy_u5": (out["slide_u5"].T if aged else under_five(out["prevalence_microscopy"].T)) * children,
         "prevalence_rdt_u5": (out["rapid_u5"].T if aged else under_five(out["prevalence_rdt"].T)) * children,
         "prevalence_microscopy_adult": out["slide_adult"].T if aged else out["prevalence_microscopy"].T,
+        "prevalence_microscopy_school": out["slide_school"].T if aged else out["prevalence_microscopy"].T,
         "incidence_u5": out["treated_u5"].T * population,
         "incidence": out["treated"].T * population,
         "clinical_incidence": out["clinical"].T * population,
