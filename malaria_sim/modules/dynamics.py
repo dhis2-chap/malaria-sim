@@ -15,6 +15,12 @@ are female. Adult females are susceptible ``Sv``, incubating ``E1-E3`` (three st
 incubation period has a realistic, peaked distribution; each stage lasts a third of
 1 / ``parasite_development_rate``) or infectious ``Iv``, and die at ``mosquito_mortality`` throughout.
 Mosquitoes are infected at ``biting_rate * vector_competence`` times the infectiousness of people.
+``infectious_split`` (1 by default) moves transmission between the number of mosquitoes and how often one is
+infectious: the chance that a bite on an infectious person infects the mosquito is multiplied by it and the
+carrying capacity divided by it, so infectious bites stay about the same while the biting rate rises and
+the sporozoite rate falls. Field catches at the same infectious bites count two to three times the bites of
+the default at half the sporozoite rate (the disaggregation project's ``docs/calibration.md``, checks 12
+and 13).
 
 **People.** Susceptible ``S`` are infected at the force of infection
 ``biting_rate * mosquito_to_human * Iv * (1 - infection_protection) + imported``, of which a share ``mobility``
@@ -270,7 +276,7 @@ def step(s: dict, x: dict, k: dict, h) -> tuple[dict, dict]:
     mu_v = x["mosquito_mortality"] * x["mosquito_mortality_multiplier"]
     # ``k["bites"]`` is each age group's bites relative to the mean person (1.0 without age groups).
     infectious = _all_ages(k["bites"] * (k["inf_c"] * s["C"] + k["inf_t"] * (s["T"] + s["TS"]) + k["inf_a"] * s["A"]))
-    lam_v = bite * x["exposure"] * x["vector_competence"] * infectious
+    lam_v = bite * x["exposure"] * x["vector_competence"] * k["split"] * infectious
     local = bite * x["exposure"] * k["b"] * s["Iv"] * (1 - x["infection_protection"])
     away = k["travel"](local)
     pooled = k["national"](local)  # where long-distance travellers go, by population and distance
@@ -422,6 +428,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "waning": 1 / (365.25 * p.per_facility("immunity_years")),
         "immunity_after_treatment": p.per_facility("immunity_after_treatment"),
         "treatment_cure": p.per_facility("treatment_cure"),
+        "split": p.per_facility("infectious_split"),
         "inf_c": p.per_facility("infectiousness_clinical"),
         "inf_t": p.per_facility("infectiousness_treated"),
         "inf_a": p.per_facility("infectiousness_asymptomatic"),
@@ -461,7 +468,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
             "death": column([0.0, 0.0, share[1] * AGE_OUT[1] / share[2]]) / 365.25,
             "born": column([1.0, 0.0, 0.0]),
         }
-    capacity = p.per_facility("larval_capacity") * urban_factor(ctx, p)
+    capacity = p.per_facility("larval_capacity") * urban_factor(ctx, p) / p.per_facility("infectious_split")
     if "habitat_multiplier" in ctx.data:  # what climate and urbanisation miss, from calibration (see grid)
         capacity = capacity * jnp.asarray(ctx.data["habitat_multiplier"])[:, 0]
     capacity = capacity * jnp.exp(habitat_log_multiplier(ctx, p))

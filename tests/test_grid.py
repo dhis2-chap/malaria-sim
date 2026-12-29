@@ -246,6 +246,17 @@ def test_failing_treatment_leaves_more_prevalence_for_the_same_cases():
     assert prevalence_per_case(0.4) > 1.1 * prevalence_per_case(1.0)
 
 
+def test_infectious_split_trades_sporozoite_rate_for_bites():
+    def run(split):
+        simulated, _ = grid.run(covariates(), priors(infectious_split=split, larval_capacity=0.3), seed=1)
+        return {name: float(simulated[name].values[-20:, 1:, 1:-1].mean()) for name in ("eir", "human_biting_rate", "sporozoite_rate")}
+
+    plain, split = run(1.0), run(0.4)
+    assert split["human_biting_rate"] > 2 * plain["human_biting_rate"]
+    assert split["sporozoite_rate"] < 0.7 * plain["sporozoite_rate"]
+    assert 0.5 < split["eir"] / plain["eir"] < 2.0
+
+
 def test_superinfection_gives_more_cases_for_the_same_prevalence():
     def cases_per_infected(superinfection):
         simulated, _ = grid.run(covariates(), priors(superinfection=superinfection, larval_capacity=0.3), seed=1)
