@@ -56,7 +56,8 @@ OUTPUTS = ("prevalence", "incidence", "clinical_incidence", "eir", "prevalence_m
            "prevalence_microscopy_u5", "prevalence_rdt_u5", "incidence_u5", "prevalence_microscopy_adult",
            "prevalence_microscopy_school", "human_biting_rate", "sporozoite_rate")
 # Optional covariates constant in time.
-STATIC = ("urban_share", "periurban_share", "built_share", "water_share", "habitat_multiplier", "smc_coverage", "itn_coverage",
+STATIC = ("urban_share", "periurban_share", "built_share", "water_share", "lift_m", "relief_m", "valley_share",
+          "improved_housing", "travel_minutes", "habitat_multiplier", "smc_coverage", "itn_coverage",
           "irs_coverage") + dynamics.HABITAT_COVARIATES
 GRID_PRIORS = Path(__file__).parent / "grid_priors.yaml"
 

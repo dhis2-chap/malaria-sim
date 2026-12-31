@@ -243,16 +243,50 @@ def urban_factor(ctx: Context, p: Params):
     location's land that is built up, from a land cover map) the capacity is further multiplied by
     ``built_habitat_factor ** built_share ** built_shape``: the factor is the habitat of a location that is
     built up all over, and the shape (0.5) lets a location that is a quarter built up have half of that
-    effect on the log scale, since people live in the built part. A factor of 1 (the default) is no effect."""
+    effect on the log scale, since people live in the built part. A factor of 1 (the default) is no effect.
+
+    Three more layers act the same way where the data has them, each with a default of no effect:
+
+    - ``relief_m`` (the standard deviation of height inside the location, m): steep ground drains, so the
+      capacity is multiplied by ``relief_habitat_factor ** (relief_m / 100)``;
+    - ``valley_share`` (the share of the location that is flat valley bottom): water stays there, so the
+      capacity is multiplied by ``1 + valley_habitat * (1 - exp(-valley_share / valley_reach_share))``;
+    - ``improved_housing`` (the share of houses with closed eaves, screens or modern walls and roofs): fewer
+      mosquitoes get in, so the people in them are bitten ``improved_house_exposure`` times as often and the
+      location's mean is ``1 - improved_housing * (1 - improved_house_exposure)``. It scales the capacity
+      like the rest, which is the same thing for the bites people get and their consequences; the stored
+      biting rate is then the one people receive."""
     built = 1.0
     if "built_share" in ctx.data:
         share = jnp.clip(jnp.asarray(ctx.data["built_share"])[:, 0], 0.0, 1.0)
         built = p("built_habitat_factor") ** (share ** p("built_shape"))
+    if "relief_m" in ctx.data:
+        built = built * p("relief_habitat_factor") ** (jnp.clip(jnp.asarray(ctx.data["relief_m"])[:, 0], 0.0, None) / 100.0)
+    if "valley_share" in ctx.data:
+        valley = jnp.clip(jnp.asarray(ctx.data["valley_share"])[:, 0], 0.0, 1.0)
+        built = built * (1 + p("valley_habitat") * (1 - jnp.exp(-valley / p("valley_reach_share"))))
+    if "improved_housing" in ctx.data:
+        housed = jnp.clip(jnp.asarray(ctx.data["improved_housing"])[:, 0], 0.0, 1.0)
+        built = built * (1 - housed * (1 - p("improved_house_exposure")))
     if "urban_share" not in ctx.data:
         return built
     urban = jnp.asarray(ctx.data["urban_share"])[:, 0]
     periurban = jnp.asarray(ctx.data.get("periurban_share", ctx.data["urban_share"] * 0))[:, 0]
     return built * ((1 - urban - periurban) + urban * p("urban_habitat_factor") + periurban * p("periurban_habitat_factor"))
+
+
+def care_reach(ctx: Context, p: Params):
+    """The share of the usual care seeking that a location far from a health facility keeps.
+
+    With ``travel_minutes`` in the data (the mean travel time to the nearest facility) it is
+    ``care_far_share + (1 - care_far_share) * exp(-travel_minutes / care_travel_minutes)``: care seeking
+    falls with the time it takes and levels off at ``care_far_share`` of what people beside a facility do.
+    A far share of 1 (the default) is no effect."""
+    if "travel_minutes" not in ctx.data:
+        return 1.0
+    minutes = jnp.clip(jnp.asarray(ctx.data["travel_minutes"])[:, 0], 0.0, None)
+    far = p("care_far_share")
+    return far + (1 - far) * jnp.exp(-minutes / p("care_travel_minutes"))
 
 
 def _travel(ctx: Context, range_km):
@@ -433,7 +467,7 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
         "liver": 1 / p.per_facility("liver_stage_days"),
         "clinical_naive": p.per_facility("clinical_probability_naive"),
         "clinical_immune": p.per_facility("clinical_probability_immune"),
-        "treatment": jnp.clip(p.per_facility("treatment_seeking"), 1e-4, 1 - 1e-4),
+        "treatment": jnp.clip(p.per_facility("treatment_seeking") * care_reach(ctx, p), 1e-4, 1 - 1e-4),
         "recover_c": 1 / p.per_facility("untreated_clinical_days"),
         "recover_t": 1 / p.per_facility("treated_days"),
         "recover_a": 1 / p.per_facility("asymptomatic_days"),

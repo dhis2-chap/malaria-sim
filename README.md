@@ -277,6 +277,15 @@ effect). With `water_share` (the share that is open water or wetland) a share `w
 habitat becomes permanent where a cell is at water, `1 - exp(-water_share / water_reach_share)`: more
 transmission and a flatter season (0 by default).
 
+Five more optional layers, each without effect at its default: `relief_m` (the standard deviation of height
+inside a cell) multiplies the capacity by `relief_habitat_factor ** (relief_m / 100)` (steep ground drains);
+`valley_share` (flat valley bottom) by `1 + valley_habitat * (1 - exp(-valley_share / valley_reach_share))`;
+`improved_housing` (the share of improved houses) by `1 - improved_housing * (1 - improved_house_exposure)`
+(fewer bites indoors); `lift_m` (how much higher people's houses stand than the ground the temperature is
+for) cools the temperature by `lapse_rate` C per km; and `travel_minutes` (to the nearest health facility)
+lowers care seeking to `care_far_share + (1 - care_far_share) * exp(-travel_minutes / care_travel_minutes)`
+of its value.
+
 **Travel, chemoprevention and water.** Besides travel to nearby cells (`mobility`), a share `national_travel` of
 exposure is the population-weighted force of infection of the whole area (long trips), so places without local
 transmission get cases when and where transmission elsewhere is high. Seasonal malaria chemoprevention applies

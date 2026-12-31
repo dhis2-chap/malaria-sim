@@ -5,6 +5,12 @@ larval_capacity:                  # larval carrying capacity per person at full 
 urban_habitat_factor: 1.0         # larval habitat per person in urban centres relative to the countryside;
 periurban_habitat_factor: 1.0     # and in smaller urban clusters. Used only with urban shares in the data (grid)
 built_habitat_factor: 1.0         # habitat of a location built up all over, on top of the urban factors; 1 is
+relief_habitat_factor: 1.0        # habitat at 100 m of relief (sd of height in the location) relative to flat ground
+valley_habitat: 0.0               # extra habitat, as a share, where a location has flat valley bottom (valley_share)
+valley_reach_share: 0.05          # ... reached by 1 - exp(-valley_share / this)
+improved_house_exposure: 1.0      # bites received in an improved house relative to a traditional one
+care_far_share: 1.0               # care seeking far from a health facility relative to beside one (travel_minutes)
+care_travel_minutes: 60.0         # travel time over which care seeking falls towards that
 built_shape: 0.5                  # none. Used only with built_share in the data: factor ** share ** shape
 
 # Larval habitat from gridded covariates: the change in log carrying capacity per standardised unit of each

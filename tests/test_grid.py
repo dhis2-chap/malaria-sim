@@ -202,6 +202,34 @@ def test_built_up_land_and_mapped_water_change_transmission_where_they_are():
     assert spread(wet) < spread(same)
 
 
+def test_terrain_housing_height_and_travel_time_act_where_they_are():
+    """Relief, valley bottoms, improved housing, the height of houses above the temperature's ground and the
+    travel time to care each change a location only where the layer has a value, and nothing at their defaults."""
+    cov = covariates()
+    half = np.zeros(cov["population"].shape, dtype=np.float32)
+    half[:, half.shape[1] // 2:] = 1.0
+    layered = cov.assign(relief_m=(("y", "x"), 100 * half), valley_share=(("y", "x"), 0.2 * half),
+                         improved_housing=(("y", "x"), 0.8 * half), lift_m=(("y", "x"), 500 * half),
+                         travel_minutes=(("y", "x"), 120 * half))
+    base = priors()
+    plain, _ = grid.run(cov, base, 1)
+    same, _ = grid.run(layered, base, 1)
+    np.testing.assert_allclose(plain["incidence"].values, same["incidence"].values, rtol=1e-5)
+
+    mean = lambda sim, where, name="eir": float(np.nanmean(sim[name].values[:, where]))
+    with_ = lambda module, **values: grid.run(layered, {**base, module: {**base[module], **values}}, 1)[0]
+    for module, values, more in (("dynamics", {"relief_habitat_factor": 0.3}, False), ("dynamics", {"valley_habitat": 2.0}, True),
+                                 ("dynamics", {"improved_house_exposure": 0.3}, False), ("climate", {"lapse_rate": 6.0}, None)):
+        changed = with_(module, **values)
+        np.testing.assert_allclose(mean(changed, half == 0), mean(same, half == 0), rtol=0.05)
+        ratio = mean(changed, half > 0) / mean(same, half > 0)
+        assert ratio > 1.1 if more else ratio < 0.9 if more is False else abs(ratio - 1) > 0.02, (values, ratio)
+    far = with_("dynamics", care_far_share=0.3)
+    treated = lambda sim, where: mean(sim, where, "incidence") / mean(sim, where, "clinical_incidence")
+    assert treated(far, half > 0) < 0.8 * treated(same, half > 0)
+    np.testing.assert_allclose(treated(far, half == 0), treated(same, half == 0), rtol=0.05)
+
+
 def test_gravity_sends_travellers_to_people_nearby():
     """``Grid.gravity`` averages a value over the population weighted by distance: with no range the whole area
     is one pool, and with one, a place far from the only source draws far less of it."""

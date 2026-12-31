@@ -123,6 +123,8 @@ def water_pool(rain_per_day, days, memory_days, initial):
 
 def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict, dict]:
     t = jnp.asarray(ctx.data["mean_temperature"])
+    if "lift_m" in ctx.data:  # people's houses stand higher or lower than the ground the temperature is for
+        t = t - p("lapse_rate") * jnp.asarray(ctx.data["lift_m"])[:, :1] / 1000.0
     swing = 0.0
     if "temperature_range" in ctx.data:  # the day's course: lean to the night, and how much of the swing is felt
         half_range = jnp.asarray(ctx.data["temperature_range"]) / 2.0
