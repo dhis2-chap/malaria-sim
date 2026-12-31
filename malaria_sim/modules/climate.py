@@ -181,6 +181,13 @@ def run(ctx: Context, p: Params, inputs: dict, state: dict | None) -> tuple[dict
     slow_share = p.per_facility("slow_water_share")[:, None]
     slow, last_slow, _ = filled(p.per_facility("slow_water_memory_days"), "slow_water")
     permanent = p.per_facility("permanent_habitat")[:, None]
+    if "water_share" in ctx.data:
+        # Mapped water (lake shores, wetland, flooded fields) is habitat that does not wait for rain: where
+        # the location has it, a share ``water_habitat`` of the rain-fed habitat becomes permanent, which
+        # raises the level and flattens the season. A location counts as at water by 1 - exp(-share / reach):
+        # with ``water_reach_share`` 0.05, two thirds at 5% of its land and nearly all at 15%.
+        at_water = 1 - jnp.exp(-jnp.clip(jnp.asarray(ctx.data["water_share"])[:, :1], 0.0, 1.0) / p("water_reach_share"))
+        permanent = permanent + (1 - permanent) * p("water_habitat") * at_water
     habitat = permanent + (1 - permanent) * ((1 - slow_share) * fast + slow_share * slow)
     excess = jnp.maximum(rain_per_day * 30.4 / p("flushing_threshold_mm") - 1, 0)
     habitat = habitat / (1 + p("flushing") * excess)

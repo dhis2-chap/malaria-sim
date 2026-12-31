@@ -271,6 +271,12 @@ rural (Hay et al. 2005; Kabaria et al. 2016). They stay 1 for facilities, whose 
 Regional case data cannot tell them apart from the region multipliers, so `calibrate_grid.py` holds them fixed.
 For Senegal the classification puts 45% of people in urban centres and 21% in other urban clusters.
 
+With `built_share` in the covariates (the share of a cell's land that is built up, from a land cover map) the
+capacity is further multiplied by `built_habitat_factor ** built_share ** built_shape` (factor 1 by default: no
+effect). With `water_share` (the share that is open water or wetland) a share `water_habitat` of the rain-fed
+habitat becomes permanent where a cell is at water, `1 - exp(-water_share / water_reach_share)`: more
+transmission and a flatter season (0 by default).
+
 **Travel, chemoprevention and water.** Besides travel to nearby cells (`mobility`), a share `national_travel` of
 exposure is the population-weighted force of infection of the whole area (long trips), so places without local
 transmission get cases when and where transmission elsewhere is high. Seasonal malaria chemoprevention applies

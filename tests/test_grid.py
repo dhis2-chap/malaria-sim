@@ -179,6 +179,29 @@ def test_habitat_covariates_scale_the_carrying_capacity():
     np.testing.assert_allclose(mean(changed, wetness == 0.0), mean(same, wetness == 0.0), rtol=0.05)
 
 
+def test_built_up_land_and_mapped_water_change_transmission_where_they_are():
+    """Built-up land lowers transmission and mapped water raises it and flattens its season, each only where
+    the layer has it; at their defaults (factor 1, share 0) the layers change nothing."""
+    cov = covariates()
+    half = np.zeros(cov["population"].shape, dtype=np.float32)
+    half[:, half.shape[1] // 2:] = 0.5
+    layered = cov.assign(built_share=(("y", "x"), half), water_share=(("y", "x"), half))
+    base = priors()
+    plain, _ = grid.run(cov, base, 1)
+    same, _ = grid.run(layered, base, 1)
+    np.testing.assert_allclose(plain["incidence"].values, same["incidence"].values, rtol=1e-5)
+
+    mean = lambda sim, where: float(np.nanmean(sim["eir"].values[:, where]))
+    built, _ = grid.run(layered, {**base, "dynamics": {**base["dynamics"], "built_habitat_factor": 0.1}}, 1)
+    assert mean(built, half > 0) < 0.6 * mean(same, half > 0)
+    np.testing.assert_allclose(mean(built, half == 0), mean(same, half == 0), rtol=0.05)
+    wet, _ = grid.run(layered, {**base, "climate": {**base["climate"], "water_habitat": 0.8}}, 1)
+    assert mean(wet, half > 0) > 1.2 * mean(same, half > 0)
+    np.testing.assert_allclose(mean(wet, half == 0), mean(same, half == 0), rtol=0.05)
+    spread = lambda sim: float(np.nanstd(np.nanmean(sim["eir"].values[:, half > 0], axis=1)) / np.nanmean(sim["eir"].values[:, half > 0]))
+    assert spread(wet) < spread(same)
+
+
 def test_gravity_sends_travellers_to_people_nearby():
     """``Grid.gravity`` averages a value over the population weighted by distance: with no range the whole area
     is one pool, and with one, a place far from the only source draws far less of it."""

@@ -4,6 +4,8 @@ larval_capacity:                  # larval carrying capacity per person at full 
   facility: {sd: 0.8, scale: log, spatial_fraction: 0.6, range_km: 75.0}  # about 0.05 transmission dies out
 urban_habitat_factor: 1.0         # larval habitat per person in urban centres relative to the countryside;
 periurban_habitat_factor: 1.0     # and in smaller urban clusters. Used only with urban shares in the data (grid)
+built_habitat_factor: 1.0         # habitat of a location built up all over, on top of the urban factors; 1 is
+built_shape: 0.5                  # none. Used only with built_share in the data: factor ** share ** shape
 
 # Larval habitat from gridded covariates: the change in log carrying capacity per standardised unit of each
 # (dynamics.HABITAT_COVARIATES). A coefficient does nothing unless the data carries a covariate of that name, so

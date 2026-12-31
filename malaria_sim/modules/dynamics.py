@@ -237,12 +237,22 @@ def urban_factor(ctx: Context, p: Params):
     and better housing, so transmission is much lower there. With ``urban_share`` and ``periurban_share`` in the
     data (the share of people in urban centres and in other urban clusters, see ``rasters``), the carrying
     capacity is the mean over the location's people of 1 (rural), ``periurban_habitat_factor`` or
-    ``urban_habitat_factor``. Without them it is 1."""
+    ``urban_habitat_factor``. Without them it is 1.
+
+    The urban shares come from where people are dense. With ``built_share`` in the data (the share of the
+    location's land that is built up, from a land cover map) the capacity is further multiplied by
+    ``built_habitat_factor ** built_share ** built_shape``: the factor is the habitat of a location that is
+    built up all over, and the shape (0.5) lets a location that is a quarter built up have half of that
+    effect on the log scale, since people live in the built part. A factor of 1 (the default) is no effect."""
+    built = 1.0
+    if "built_share" in ctx.data:
+        share = jnp.clip(jnp.asarray(ctx.data["built_share"])[:, 0], 0.0, 1.0)
+        built = p("built_habitat_factor") ** (share ** p("built_shape"))
     if "urban_share" not in ctx.data:
-        return 1.0
+        return built
     urban = jnp.asarray(ctx.data["urban_share"])[:, 0]
     periurban = jnp.asarray(ctx.data.get("periurban_share", ctx.data["urban_share"] * 0))[:, 0]
-    return (1 - urban - periurban) + urban * p("urban_habitat_factor") + periurban * p("periurban_habitat_factor")
+    return built * ((1 - urban - periurban) + urban * p("urban_habitat_factor") + periurban * p("periurban_habitat_factor"))
 
 
 def _travel(ctx: Context, range_km):

@@ -35,6 +35,7 @@ def periods_per_year(period: str) -> float:
 
 
 COVARIATES = ("rainfall", "mean_temperature", "population", "incidence_shape", "urban_share", "periurban_share",
+              "built_share", "water_share",
               "habitat_multiplier", "smc_coverage", "itn_coverage", "irs_coverage",
               "gambiae", "arabiensis", "funestus", "melas")
 
