@@ -284,7 +284,9 @@ inside a cell) multiplies the capacity by `relief_habitat_factor ** (relief_m / 
 (fewer bites indoors); `lift_m` (how much higher people's houses stand than the ground the temperature is
 for) cools the temperature by `lapse_rate` C per km; and `travel_minutes` (to the nearest health facility)
 lowers care seeking to `care_far_share + (1 - care_far_share) * exp(-travel_minutes / care_travel_minutes)`
-of its value.
+of its value. With `place_normalised: 1` the relief, valley and housing factors together, and the care
+factor, are divided by their mean over people: they then move habitat and care between cells and leave the
+level to `larval_capacity` and `treatment_seeking`.
 
 **Travel, chemoprevention and water.** Besides travel to nearby cells (`mobility`), a share `national_travel` of
 exposure is the population-weighted force of infection of the whole area (long trips), so places without local

@@ -224,6 +224,8 @@ def test_terrain_housing_height_and_travel_time_act_where_they_are():
         np.testing.assert_allclose(mean(changed, half == 0), mean(same, half == 0), rtol=0.05)
         ratio = mean(changed, half > 0) / mean(same, half > 0)
         assert ratio > 1.1 if more else ratio < 0.9 if more is False else abs(ratio - 1) > 0.02, (values, ratio)
+    level = with_("dynamics", relief_habitat_factor=0.3, place_normalised=1.0)  # moved between cells, not removed
+    assert mean(level, half == 0) > 1.2 * mean(same, half == 0) and mean(level, half > 0) < mean(same, half > 0)
     far = with_("dynamics", care_far_share=0.3)
     treated = lambda sim, where: mean(sim, where, "incidence") / mean(sim, where, "clinical_incidence")
     assert treated(far, half > 0) < 0.8 * treated(same, half > 0)

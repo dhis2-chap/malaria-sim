@@ -255,19 +255,24 @@ def urban_factor(ctx: Context, p: Params):
       mosquitoes get in, so the people in them are bitten ``improved_house_exposure`` times as often and the
       location's mean is ``1 - improved_housing * (1 - improved_house_exposure)``. It scales the capacity
       like the rest, which is the same thing for the bites people get and their consequences; the stored
-      biting rate is then the one people receive."""
+      biting rate is then the one people receive.
+
+    With ``place_normalised`` at 1 the product of these three is divided by its mean over people, so that
+    they move habitat between locations and leave the level of the whole area to ``larval_capacity``."""
     built = 1.0
     if "built_share" in ctx.data:
         share = jnp.clip(jnp.asarray(ctx.data["built_share"])[:, 0], 0.0, 1.0)
         built = p("built_habitat_factor") ** (share ** p("built_shape"))
+    place = jnp.ones(len(ctx.data["population"]))
     if "relief_m" in ctx.data:
-        built = built * p("relief_habitat_factor") ** (jnp.clip(jnp.asarray(ctx.data["relief_m"])[:, 0], 0.0, None) / 100.0)
+        place = place * p("relief_habitat_factor") ** (jnp.clip(jnp.asarray(ctx.data["relief_m"])[:, 0], 0.0, None) / 100.0)
     if "valley_share" in ctx.data:
         valley = jnp.clip(jnp.asarray(ctx.data["valley_share"])[:, 0], 0.0, 1.0)
-        built = built * (1 + p("valley_habitat") * (1 - jnp.exp(-valley / p("valley_reach_share"))))
+        place = place * (1 + p("valley_habitat") * (1 - jnp.exp(-valley / p("valley_reach_share"))))
     if "improved_housing" in ctx.data:
         housed = jnp.clip(jnp.asarray(ctx.data["improved_housing"])[:, 0], 0.0, 1.0)
-        built = built * (1 - housed * (1 - p("improved_house_exposure")))
+        place = place * (1 - housed * (1 - p("improved_house_exposure")))
+    built = built * place / _mean_over_people(ctx, place) ** p("place_normalised")
     if "urban_share" not in ctx.data:
         return built
     urban = jnp.asarray(ctx.data["urban_share"])[:, 0]
@@ -281,12 +286,19 @@ def care_reach(ctx: Context, p: Params):
     With ``travel_minutes`` in the data (the mean travel time to the nearest facility) it is
     ``care_far_share + (1 - care_far_share) * exp(-travel_minutes / care_travel_minutes)``: care seeking
     falls with the time it takes and levels off at ``care_far_share`` of what people beside a facility do.
-    A far share of 1 (the default) is no effect."""
+    A far share of 1 (the default) is no effect. With ``place_normalised`` at 1 it is divided by its mean
+    over people, so that ``treatment_seeking`` stays the care seeking of the average person."""
     if "travel_minutes" not in ctx.data:
         return 1.0
     minutes = jnp.clip(jnp.asarray(ctx.data["travel_minutes"])[:, 0], 0.0, None)
     far = p("care_far_share")
-    return far + (1 - far) * jnp.exp(-minutes / p("care_travel_minutes"))
+    reach = far + (1 - far) * jnp.exp(-minutes / p("care_travel_minutes"))
+    return reach / _mean_over_people(ctx, reach) ** p("place_normalised")
+
+
+def _mean_over_people(ctx: Context, values):
+    people = jnp.nan_to_num(jnp.asarray(ctx.data["population"])[:, 0])
+    return jnp.sum(values * people) / jnp.maximum(jnp.sum(people), 1e-9)
 
 
 def _travel(ctx: Context, range_km):
